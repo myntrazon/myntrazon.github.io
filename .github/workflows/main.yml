@@ -35,7 +35,7 @@ jobs:
       - name: Build Website
         run: bun run build
         env:
-          VITE_BASE_PATH: /http-myntrazon/
+          VITE_BASE_PATH: /
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
