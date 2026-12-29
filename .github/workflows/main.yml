@@ -1,0 +1,33 @@
+
+name: Myntrazon Build Check
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install Dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build Website
+        run: bun run build
+
+      - name: Upload Build Files
+        uses: actions/upload-artifact@v4
+        with:
+          name: myntrazon-production-build
+          path: dist/
+          if-no-files-found: error
+          
