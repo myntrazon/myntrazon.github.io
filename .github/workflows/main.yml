@@ -1,5 +1,4 @@
-
-name: Myntrazon Build Check
+name: Deploy Myntrazon Website
 
 on:
   push:
@@ -7,8 +6,20 @@ on:
       - main
   workflow_dispatch:
 
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
 jobs:
-  build:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
 
     steps:
@@ -23,11 +34,18 @@ jobs:
 
       - name: Build Website
         run: bun run build
+        env:
+          VITE_BASE_PATH: /http-myntrazon/
 
-      - name: Upload Build Files
-        uses: actions/upload-artifact@v4
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Website
+        uses: actions/upload-pages-artifact@v3
         with:
-          name: myntrazon-production-build
-          path: dist/
-          if-no-files-found: error
-          
+          path: dist
+
+      - name: Deploy Website
+        id: deployment
+        uses: actions/deploy-pages@v4
+        
