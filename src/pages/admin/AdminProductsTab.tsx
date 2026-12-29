@@ -1,0 +1,866 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  Edit3,
+  Plus,
+  QrCode,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
+import { useStore } from '../../context/StoreContext';
+import { CategorySlug, CategoryTileDoc, DEFAULT_CATEGORY_TILES, Product } from '../../types';
+import {
+  compressImageFile,
+  createProductId,
+  extractErrorMessage,
+  formatINR,
+} from '../../lib/media';
+import { seedStarterCatalog } from '../../lib/seedData';
+import { SafeImage } from '../../components/SafeImage';
+
+const QUICK_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'Free Size', '38', '40', '42', 'UK 7', 'UK 8', 'UK 9', 'UK 10'];
+
+export const AdminProductsTab: React.FC = () => {
+  const { user, refreshCatalog, showToast, resolveCategoryName } = useStore();
+  const [allProducts, setAllProducts] = useState<Product[]>([]);
+  const [dbCategories, setDbCategories] = useState<CategoryTileDoc[]>([]);
+  const [catsLoading, setCatsLoading] = useState(true);
+  const [initializingCats, setInitializingCats] = useState(false);
+  const [filterCategoryId, setFilterCategoryId] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [seeding, setSeeding] = useState(false);
+
+  // Modal state for Add / Edit
+  const [formOpen, setFormOpen] = useState(false);
+  const [editing, setEditing] = useState<Product | null>(null);
+
+  // STRICTLY the 6 required product fields + Mandatory Dynamic Product Category
+  const [photos, setPhotos] = useState<string[]>([]);
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [sizes, setSizes] = useState<string[]>([]);
+  const [customSize, setCustomSize] = useState('');
+  const [price, setPrice] = useState('');
+  const [qrImageData, setQrImageData] = useState('');
+  const [selectedCategoryId, setSelectedCategoryId] = useState('');
+
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [uploadingQr, setUploadingQr] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
+  const submittingRef = useRef(false);
+
+  const loadDbCategories = useCallback(async () => {
+    setCatsLoading(true);
+    try {
+      const snap = await getDocs(query(collection(db, 'category_tiles'), limit(120)));
+      const seenIds = new Set<string>();
+      const seenNames = new Set<string>();
+      const list = snap.docs
+        .map((d) => ({ id: d.id, ...(d.data() as Omit<CategoryTileDoc, 'id'>) }))
+        .sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0))
+        .filter((item) => {
+          const norm = item.name.trim().toLowerCase();
+          if (seenIds.has(item.id) || (norm && seenNames.has(norm))) return false;
+          seenIds.add(item.id);
+          if (norm) seenNames.add(norm);
+          return true;
+        });
+      setDbCategories(list);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, 'category_tiles');
+    } finally {
+      setCatsLoading(false);
+    }
+  }, []);
+
+  const loadAllProducts = useCallback(async () => {
+    setLoading(true);
+    try {
+      const snap = await getDocs(query(collection(db, 'products'), limit(150)));
+      const list = snap.docs
+        .map((d) => ({ id: d.id, ...(d.data() as Omit<Product, 'id'>) }))
+        .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+      setAllProducts(list);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, 'products');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void Promise.all([loadAllProducts(), loadDbCategories()]);
+  }, [loadAllProducts, loadDbCategories]);
+
+  // Active categories fetched directly from Firestore database
+  const activeDbCategories = useMemo(
+    () => dbCategories.filter((c) => c.active !== false),
+    [dbCategories]
+  );
+
+  const displayedProducts = useMemo(() => {
+    if (!filterCategoryId) return allProducts;
+    if (filterCategoryId === '__unassigned__') {
+      return allProducts.filter((p) => !p.categoryId);
+    }
+    return allProducts.filter((p) => p.categoryId === filterCategoryId);
+  }, [allProducts, filterCategoryId]);
+
+  const initializeDatabaseCategories = async () => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    setInitializingCats(true);
+    try {
+      const batch = writeBatch(db);
+      DEFAULT_CATEGORY_TILES.forEach((t) => {
+        batch.set(doc(db, 'category_tiles', t.id), {
+          name: t.name,
+          discountText: t.discountText,
+          imageUrl: t.imageUrl,
+          targetCategory: t.targetCategory,
+          targetSubcategory: t.targetSubcategory,
+          displayOrder: t.displayOrder,
+          active: true,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await batch.commit();
+      await Promise.all([loadDbCategories(), refreshCatalog()]);
+      showToast('Website categories synced to the database.', 'success');
+    } catch (err) {
+      showToast(extractErrorMessage(err), 'error');
+    } finally {
+      setInitializingCats(false);
+      submittingRef.current = false;
+    }
+  };
+
+  const openCreateForm = () => {
+    setEditing(null);
+    setPhotos([]);
+    setTitle('');
+    setDescription('');
+    setSizes(['S', 'M', 'L', 'XL']);
+    setCustomSize('');
+    setPrice('');
+    setQrImageData('');
+    setSelectedCategoryId('');
+    setFormError('');
+    setFormOpen(true);
+    // Refresh database categories every time modal opens so newly added/renamed categories appear immediately
+    void loadDbCategories();
+  };
+
+  const openEditForm = async (prod: Product) => {
+    setEditing(prod);
+    setTitle(prod.title);
+    setDescription(prod.description);
+    setSizes(prod.sizes);
+    setCustomSize('');
+    setPrice(String(prod.price));
+    setSelectedCategoryId(prod.categoryId || '');
+    setFormError('');
+    setFormOpen(true);
+    void loadDbCategories();
+
+    // Load current gallery photos
+    const imgs: string[] = prod.thumbnail ? [prod.thumbnail] : [];
+    try {
+      const mediaSnap = await getDocs(
+        query(collection(db, 'product_media'), where('productId', '==', prod.id), limit(8))
+      );
+      mediaSnap.docs
+        .sort((a, b) => (a.data().sortOrder ?? 0) - (b.data().sortOrder ?? 0))
+        .forEach((d) => {
+          const url = String(d.data().dataUrl || '');
+          if (url && !imgs.includes(url)) imgs.push(url);
+        });
+    } catch {
+      // Ignore extra gallery failure
+    }
+    setPhotos(imgs);
+
+    // Load current product-specific QR code
+    try {
+      const qrSnap = await getDoc(doc(db, 'product_qrs', prod.id));
+      setQrImageData(qrSnap.exists() ? String(qrSnap.data().qrImageData || '') : '');
+    } catch {
+      setQrImageData('');
+    }
+  };
+
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    setUploadingPhoto(true);
+    setFormError('');
+    try {
+      const remaining = Math.max(0, 6 - photos.length);
+      const selected = files.slice(0, remaining);
+      const compressed = await Promise.all(
+        selected.map((file) =>
+          compressImageFile(file, { maxWidth: 850, maxHeight: 1100, quality: 0.78, maxChars: 280000 })
+        )
+      );
+      setPhotos((prev) => [...prev, ...compressed].slice(0, 6));
+    } catch (err) {
+      setFormError(extractErrorMessage(err));
+    } finally {
+      setUploadingPhoto(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleQrUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingQr(true);
+    setFormError('');
+    try {
+      const compressed = await compressImageFile(file, {
+        maxWidth: 640,
+        maxHeight: 640,
+        quality: 0.9,
+        maxChars: 380000,
+        preserveSharpness: true,
+      });
+      setQrImageData(compressed);
+    } catch (err) {
+      setFormError(extractErrorMessage(err));
+    } finally {
+      setUploadingQr(false);
+      e.target.value = '';
+    }
+  };
+
+  const toggleSize = (sz: string) => {
+    setSizes((prev) => (prev.includes(sz) ? prev.filter((s) => s !== sz) : [...prev, sz]));
+  };
+
+  const addCustomSize = () => {
+    const clean = customSize.trim().slice(0, 20);
+    if (!clean) return;
+    if (!sizes.includes(clean) && sizes.length < 12) {
+      setSizes((prev) => [...prev, clean]);
+    }
+    setCustomSize('');
+  };
+
+  const handleSaveProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || submittingRef.current) return;
+    setFormError('');
+
+    const chosenCat = activeDbCategories.find((c) => c.id === selectedCategoryId);
+    if (!chosenCat) {
+      setFormError('Please select a product category from the dropdown.');
+      return;
+    }
+
+    const numPrice = Number(price);
+    if (photos.length === 0) {
+      setFormError('Please upload at least 1 product photo.');
+      return;
+    }
+    if (title.trim().length < 2) {
+      setFormError('Please enter a valid product title.');
+      return;
+    }
+    if (description.trim().length < 2) {
+      setFormError('Please enter a complete product description.');
+      return;
+    }
+    if (sizes.length === 0) {
+      setFormError('Please select or enter at least 1 available size.');
+      return;
+    }
+    if (!Number.isFinite(numPrice) || numPrice <= 0) {
+      setFormError('Please enter a valid selling price.');
+      return;
+    }
+    if (!qrImageData) {
+      setFormError('Please upload a dedicated payment QR code for this product.');
+      return;
+    }
+
+    submittingRef.current = true;
+    setSaving(true);
+    const productId = editing ? editing.id : createProductId();
+    const primaryThumb = photos[0];
+    const extraPhotos = photos.slice(1, 6);
+    const navSlug: CategorySlug =
+      chosenCat.targetCategory === 'ALL' ? 'MEN' : chosenCat.targetCategory;
+    const derivedSubcategory = (chosenCat.name || chosenCat.targetSubcategory || 'General').slice(0, 60);
+
+    try {
+      const batch = writeBatch(db);
+      const prodRef = doc(db, 'products', productId);
+
+      // Clean old extra media when updating
+      if (editing) {
+        const oldMedia = await getDocs(
+          query(collection(db, 'product_media'), where('productId', '==', productId), limit(10))
+        );
+        oldMedia.docs.forEach((d) => batch.delete(d.ref));
+      }
+
+      const imageRefs: string[] = [primaryThumb.startsWith('data:') ? `media_primary` : primaryThumb];
+
+      // Save extra uploaded photos in /product_media to keep /products doc lightweight
+      extraPhotos.forEach((dataUrl, idx) => {
+        const mediaId = `${productId}_img_${idx + 1}`;
+        imageRefs.push(`media:${mediaId}`);
+        batch.set(doc(db, 'product_media', mediaId), {
+          productId,
+          dataUrl,
+          sortOrder: idx + 1,
+          uploadedBy: user.uid,
+          createdAt: serverTimestamp(),
+        });
+      });
+
+      const productPayload = {
+        title: title.trim().slice(0, 120),
+        description: description.trim().slice(0, 2000),
+        price: Math.round(numPrice),
+        sizes: sizes.slice(0, 12),
+        category: navSlug,
+        subcategory: derivedSubcategory,
+        categoryId: chosenCat.id,
+        categoryName: chosenCat.name.trim().slice(0, 60),
+        thumbnail: primaryThumb.slice(0, 350000),
+        imageRefs: imageRefs.slice(0, 8),
+        qrProductId: productId,
+        active: editing ? editing.active : true,
+        featured: editing ? editing.featured : true,
+        createdAt: editing?.createdAt || serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+
+      batch.set(prodRef, productPayload);
+
+      // Save strictly isolated product QR document
+      batch.set(doc(db, 'product_qrs', productId), {
+        productId,
+        qrImageData,
+        updatedBy: user.uid,
+        updatedAt: serverTimestamp(),
+      });
+
+      await batch.commit();
+      setFormOpen(false);
+      await Promise.all([loadAllProducts(), refreshCatalog()]);
+      showToast(
+        editing
+          ? `Product updated in "${chosenCat.name}".`
+          : `Product published live in "${chosenCat.name}"!`,
+        'success'
+      );
+    } catch (err) {
+      setFormError(extractErrorMessage(err));
+    } finally {
+      setSaving(false);
+      submittingRef.current = false;
+    }
+  };
+
+  const toggleActive = async (prod: Product) => {
+    try {
+      await updateDoc(doc(db, 'products', prod.id), {
+        active: !prod.active,
+        updatedAt: serverTimestamp(),
+      });
+      await Promise.all([loadAllProducts(), refreshCatalog()]);
+      showToast(prod.active ? 'Product deactivated.' : 'Product activated.', 'neutral');
+    } catch (err) {
+      showToast(extractErrorMessage(err), 'error');
+    }
+  };
+
+  const toggleFeatured = async (prod: Product) => {
+    try {
+      await updateDoc(doc(db, 'products', prod.id), {
+        featured: !prod.featured,
+        updatedAt: serverTimestamp(),
+      });
+      await Promise.all([loadAllProducts(), refreshCatalog()]);
+    } catch (err) {
+      showToast(extractErrorMessage(err), 'error');
+    }
+  };
+
+  const handleDelete = async (prod: Product) => {
+    try {
+      await Promise.all([
+        deleteDoc(doc(db, 'products', prod.id)),
+        deleteDoc(doc(db, 'product_qrs', prod.id)).catch(() => undefined),
+      ]);
+      await Promise.all([loadAllProducts(), refreshCatalog()]);
+      showToast('Product deleted.', 'neutral');
+    } catch (err) {
+      showToast(extractErrorMessage(err), 'error');
+    }
+  };
+
+  const handleSeedCatalog = async () => {
+    if (!user) return;
+    setSeeding(true);
+    try {
+      const count = await seedStarterCatalog(user.uid);
+      await Promise.all([loadAllProducts(), refreshCatalog()]);
+      showToast(`Loaded ${count} starter products with unique UPI QR codes.`, 'success');
+    } catch (err) {
+      showToast(extractErrorMessage(err), 'error');
+    } finally {
+      setSeeding(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 className="font-display text-xl font-semibold text-zinc-900">Products & QR Codes</h2>
+          <p className="text-xs text-zinc-600 mt-0.5">
+            Every product carries its own separately uploaded UPI payment QR code.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {allProducts.length === 0 && (
+            <button
+              type="button"
+              disabled={seeding}
+              onClick={() => void handleSeedCatalog()}
+              className="inline-flex items-center gap-1.5 px-4 h-10 border border-zinc-300 bg-white hover:bg-zinc-50 text-xs font-semibold text-zinc-900 cursor-pointer disabled:opacity-60"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-rose-600" />
+              {seeding ? 'Loading Catalog...' : 'Load Starter Catalog'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={openCreateForm}
+            className="inline-flex items-center gap-1.5 px-4 h-10 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            Add New Product
+          </button>
+        </div>
+      </div>
+
+      {/* Dynamic Category Filter */}
+      {allProducts.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3 pb-1">
+          <label className="text-xs font-semibold text-zinc-700" htmlFor="admin-prod-cat-filter">
+            Filter by Category:
+          </label>
+          <select
+            id="admin-prod-cat-filter"
+            value={filterCategoryId}
+            onChange={(e) => setFilterCategoryId(e.target.value)}
+            className="h-9 px-3 border border-zinc-300 text-xs bg-white text-zinc-900 focus:border-zinc-900 focus:outline-none cursor-pointer"
+          >
+            <option value="">All Categories ({allProducts.length})</option>
+            {dbCategories.map((cat) => {
+              const count = allProducts.filter((p) => p.categoryId === cat.id).length;
+              return (
+                <option key={cat.id} value={cat.id}>
+                  {cat.name} ({count}){cat.active === false ? ' — Hidden' : ''}
+                </option>
+              );
+            })}
+            {allProducts.some((p) => !p.categoryId) && (
+              <option value="__unassigned__">
+                Legacy / Unassigned ({allProducts.filter((p) => !p.categoryId).length})
+              </option>
+            )}
+          </select>
+        </div>
+      )}
+
+      {/* Products list */}
+      {loading ? (
+        <p className="text-sm text-zinc-500 py-8">Loading catalog...</p>
+      ) : allProducts.length === 0 ? (
+        <div className="border border-zinc-200 bg-zinc-50 p-10 text-center space-y-3">
+          <p className="text-sm font-semibold text-zinc-900">No products published yet</p>
+          <p className="text-xs text-zinc-600 max-w-md mx-auto">
+            Add your first product with its dedicated QR code, or load the starter collection of 10 curated products with unique generated UPI QR codes.
+          </p>
+        </div>
+      ) : displayedProducts.length === 0 ? (
+        <div className="border border-zinc-200 bg-zinc-50 p-8 text-center">
+          <p className="text-sm text-zinc-700">No products assigned to this category yet.</p>
+          <button
+            type="button"
+            onClick={() => setFilterCategoryId('')}
+            className="mt-3 px-4 h-9 border border-zinc-300 bg-white text-xs font-semibold text-zinc-800 cursor-pointer"
+          >
+            Show All Products
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {displayedProducts.map((prod) => (
+            <div key={prod.id} className="border border-zinc-200 bg-white p-4 flex flex-col gap-3">
+              <div className="flex gap-3.5">
+                <div className="w-20 aspect-[3/4] bg-zinc-100 shrink-0 overflow-hidden">
+                  <SafeImage src={prod.thumbnail} alt={prod.title} className="w-full h-full object-cover object-top" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-[11px] text-zinc-500 truncate">
+                    <span className="font-semibold text-zinc-800">{resolveCategoryName(prod)}</span>
+                    <span aria-hidden="true"> · </span>
+                    <span>{prod.category}</span>
+                  </p>
+                  <h3 className="text-sm font-semibold text-zinc-900 line-clamp-2 mt-0.5">
+                    {prod.title}
+                  </h3>
+                  <p className="text-base font-semibold text-zinc-900 tabular-nums mt-1">
+                    {formatINR(prod.price)}
+                  </p>
+                  <p className="text-[11px] text-zinc-500 mt-1 truncate">
+                    Sizes: {prod.sizes.join(', ')}
+                  </p>
+                  <p className="text-[11px] mt-1 font-medium">
+                    <span className={prod.active ? 'text-emerald-700' : 'text-zinc-500'}>
+                      {prod.active ? 'Active' : 'Hidden'}
+                    </span>
+                    <span aria-hidden="true"> · </span>
+                    <span className="text-zinc-500 font-mono">{prod.id}</span>
+                  </p>
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-zinc-100 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void openEditForm(prod)}
+                  className="inline-flex items-center gap-1 px-3 h-8 border border-zinc-300 text-xs font-medium text-zinc-800 hover:bg-zinc-50 cursor-pointer"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  Edit / Category / QR
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void toggleActive(prod)}
+                  className="px-3 h-8 border border-zinc-300 text-xs font-medium text-zinc-800 hover:bg-zinc-50 cursor-pointer"
+                >
+                  {prod.active ? 'Deactivate' : 'Activate'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void toggleFeatured(prod)}
+                  className={`px-3 h-8 border text-xs font-medium cursor-pointer ${
+                    prod.featured
+                      ? 'border-zinc-900 bg-zinc-900 text-white'
+                      : 'border-zinc-300 text-zinc-700 hover:bg-zinc-50'
+                  }`}
+                >
+                  {prod.featured ? 'Featured' : 'Feature'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDelete(prod)}
+                  aria-label={`Delete ${prod.title}`}
+                  className="ml-auto p-1.5 text-zinc-400 hover:text-rose-600 cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* STRICT 6-FIELD PRODUCT UPLOAD MODAL */}
+      {formOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white w-full max-w-2xl border border-zinc-200 shadow-2xl my-auto max-h-[92vh] overflow-y-auto">
+            <div className="px-6 py-4 border-b border-zinc-200 flex items-center justify-between sticky top-0 bg-white z-10">
+              <h3 className="font-display text-xl font-semibold text-zinc-900">
+                {editing ? 'Edit Product & Payment QR' : 'Upload New Product'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setFormOpen(false)}
+                aria-label="Close form"
+                className="p-1 text-zinc-500 hover:text-zinc-900 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveProduct} className="p-6 space-y-5">
+              {formError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 text-xs text-rose-800">
+                  {formError}
+                </div>
+              )}
+
+              {/* Dynamic Database-Backed Product Category Selection */}
+              <div className="pb-4 border-b border-zinc-100 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="select-product-category"
+                    className="block text-xs font-semibold text-zinc-900"
+                  >
+                    Select Product Category *
+                  </label>
+                  {selectedCategoryId && (() => {
+                    const matched = activeDbCategories.find((c) => c.id === selectedCategoryId);
+                    return matched ? (
+                      <span className="text-[11px] text-zinc-500">
+                        Nav section: <strong className="text-zinc-800">{matched.targetCategory === 'ALL' ? 'MEN' : matched.targetCategory}</strong>
+                      </span>
+                    ) : null;
+                  })()}
+                </div>
+
+                {catsLoading ? (
+                  <div className="h-10 px-3 border border-zinc-200 bg-zinc-50 flex items-center text-xs text-zinc-500">
+                    Loading categories from database...
+                  </div>
+                ) : activeDbCategories.length === 0 ? (
+                  <div className="border border-amber-200 bg-amber-50 p-3 space-y-2">
+                    <p className="text-xs text-amber-900">
+                      No active categories found in the category database yet. Sync your website categories or create one in Categories &amp; Subcategories.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={initializingCats}
+                      onClick={() => void initializeDatabaseCategories()}
+                      className="px-3.5 h-8 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      {initializingCats ? 'Syncing Categories...' : 'Sync Website Categories to Database'}
+                    </button>
+                  </div>
+                ) : (
+                  <select
+                    id="select-product-category"
+                    required
+                    value={selectedCategoryId}
+                    onChange={(e) => setSelectedCategoryId(e.target.value)}
+                    className="w-full h-10 px-3 border border-zinc-300 text-sm bg-white text-zinc-900 focus:border-zinc-900 focus:outline-none cursor-pointer"
+                  >
+                    <option value="">-- Select Product Category --</option>
+                    {activeDbCategories.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {editing && editing.categoryId && !activeDbCategories.some((c) => c.id === editing.categoryId) && (
+                  <p className="text-[11px] text-amber-700">
+                    Previous category ({editing.categoryName || editing.subcategory}) is no longer active. Please assign an active category before saving.
+                  </p>
+                )}
+              </div>
+
+              {/* 1. Product Photos (multiple) */}
+              <div>
+                <label className="block text-xs font-semibold text-zinc-900 mb-1.5">
+                  1. Product Photos * <span className="font-normal text-zinc-500">(up to 6 images)</span>
+                </label>
+                <div className="flex flex-wrap gap-3">
+                  {photos.map((url, idx) => (
+                    <div key={idx} className="relative w-20 aspect-[3/4] border border-zinc-200 overflow-hidden bg-zinc-50">
+                      <img src={url} alt={`Product ${idx + 1}`} className="w-full h-full object-cover" />
+                      <button
+                        type="button"
+                        onClick={() => setPhotos((prev) => prev.filter((_, i) => i !== idx))}
+                        className="absolute top-1 right-1 w-5 h-5 bg-zinc-900/80 text-white flex items-center justify-center text-xs cursor-pointer"
+                        aria-label="Remove image"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                  {photos.length < 6 && (
+                    <label className="w-20 aspect-[3/4] border border-dashed border-zinc-400 hover:border-zinc-900 bg-zinc-50 flex flex-col items-center justify-center text-[10px] text-zinc-600 cursor-pointer text-center px-1">
+                      <Upload className="w-4 h-4 mb-1" />
+                      {uploadingPhoto ? 'Adding...' : 'Add Photos'}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        onChange={handlePhotoUpload}
+                        className="hidden"
+                      />
+                    </label>
+                  )}
+                </div>
+              </div>
+
+              {/* 2. Product Title */}
+              <div>
+                <label className="block text-xs font-semibold text-zinc-900 mb-1">
+                  2. Product Title *
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={120}
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="Enter product name"
+                  className="w-full h-10 px-3 border border-zinc-300 text-sm focus:border-zinc-900 focus:outline-none"
+                />
+              </div>
+
+              {/* 3. Product Description */}
+              <div>
+                <label className="block text-xs font-semibold text-zinc-900 mb-1">
+                  3. Product Description *
+                </label>
+                <textarea
+                  required
+                  rows={4}
+                  maxLength={2000}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Enter complete product details"
+                  className="w-full px-3 py-2 border border-zinc-300 text-sm focus:border-zinc-900 focus:outline-none"
+                />
+              </div>
+
+              {/* 4. Product Size */}
+              <div>
+                <label className="block text-xs font-semibold text-zinc-900 mb-1.5">
+                  4. Product Size *
+                </label>
+                <div className="flex flex-wrap gap-1.5 mb-2">
+                  {QUICK_SIZES.map((sz) => (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => toggleSize(sz)}
+                      className={`px-2.5 py-1 text-xs font-medium border cursor-pointer ${
+                        sizes.includes(sz)
+                          ? 'border-zinc-900 bg-zinc-900 text-white'
+                          : 'border-zinc-300 text-zinc-700 hover:border-zinc-900'
+                      }`}
+                    >
+                      {sz}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={customSize}
+                    onChange={(e) => setCustomSize(e.target.value)}
+                    placeholder="Or type custom size (e.g. King, 100ml)"
+                    className="flex-1 h-9 px-3 border border-zinc-300 text-xs focus:border-zinc-900 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={addCustomSize}
+                    className="px-4 h-9 border border-zinc-900 text-xs font-semibold text-zinc-900 cursor-pointer"
+                  >
+                    Add
+                  </button>
+                </div>
+                {sizes.length > 0 && (
+                  <p className="text-[11px] text-zinc-500 mt-1.5">
+                    Selected: {sizes.join(', ')}
+                  </p>
+                )}
+              </div>
+
+              {/* 5. Product Price */}
+              <div>
+                <label className="block text-xs font-semibold text-zinc-900 mb-1">
+                  5. Product Price (INR) *
+                </label>
+                <input
+                  type="number"
+                  required
+                  min={1}
+                  max={1000000}
+                  value={price}
+                  onChange={(e) => setPrice(e.target.value)}
+                  placeholder="e.g. 1499"
+                  className="w-full h-10 px-3 border border-zinc-300 text-sm tabular-nums focus:border-zinc-900 focus:outline-none"
+                />
+              </div>
+
+              {/* 6. Product Payment QR Code */}
+              <div className="border border-zinc-200 bg-zinc-50 p-4 space-y-3">
+                <label className="flex items-center gap-2 text-xs font-semibold text-zinc-900">
+                  <QrCode className="w-4 h-4 text-rose-600" />
+                  6. Product Payment QR Code *
+                </label>
+                <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                  {qrImageData ? (
+                    <div className="relative w-28 h-28 bg-white border border-zinc-300 p-1.5 shrink-0">
+                      <img src={qrImageData} alt="Product UPI QR" className="w-full h-full object-contain" />
+                    </div>
+                  ) : (
+                    <div className="w-28 h-28 border border-dashed border-zinc-400 bg-white flex items-center justify-center text-[11px] text-zinc-500 shrink-0">
+                      No QR yet
+                    </div>
+                  )}
+
+                  <div className="space-y-2">
+                    <label className="inline-flex items-center gap-2 px-4 h-9 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold cursor-pointer">
+                      <Upload className="w-3.5 h-3.5" />
+                      {uploadingQr ? 'Optimizing QR...' : qrImageData ? 'Replace QR Code' : 'Upload QR Code'}
+                      <input type="file" accept="image/*" onChange={handleQrUpload} className="hidden" />
+                    </label>
+                    {qrImageData && (
+                      <p className="text-[11px] text-emerald-700 flex items-center gap-1">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Unique QR ready for this product only
+                      </p>
+                    )}
+                    <p className="text-[11px] text-zinc-500">
+                      Customers purchasing this item will see ONLY this uploaded QR code.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-3 pt-2 border-t border-zinc-100">
+                <button
+                  type="button"
+                  onClick={() => setFormOpen(false)}
+                  className="px-5 h-10 border border-zinc-300 text-xs font-semibold text-zinc-800 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving || uploadingPhoto || uploadingQr}
+                  className="px-6 h-10 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                >
+                  {saving ? 'Saving...' : editing ? 'Save Changes' : 'Publish Product'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

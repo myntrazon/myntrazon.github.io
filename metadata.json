@@ -1,0 +1,6 @@
+{
+  "name": "Myntrazon",
+  "description": "Premium multi-category Indian fashion and lifestyle e-commerce marketplace with product-specific UPI QR code checkout, admin dashboard, and real-time customer chat.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
