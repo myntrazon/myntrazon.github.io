@@ -863,6 +863,13 @@ export const AdminSettingsTab: React.FC = () => {
   const [registeredBusinessInfo, setRegisteredBusinessInfo] = useState(
     storeSettings.registeredBusinessInfo || ''
   );
+  const [directUpiEnabled, setDirectUpiEnabled] = useState(Boolean(storeSettings.directUpiEnabled));
+  const [productQrEnabled, setProductQrEnabled] = useState(storeSettings.productQrEnabled !== false);
+  const [upiId, setUpiId] = useState(storeSettings.upiId || '');
+  const [upiPayeeName, setUpiPayeeName] = useState(storeSettings.upiPayeeName || 'MYNTRAZON');
+  const [upiTransactionNote, setUpiTransactionNote] = useState(
+    storeSettings.upiTransactionNote || 'Myntrazon Order Payment'
+  );
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -880,10 +887,29 @@ export const AdminSettingsTab: React.FC = () => {
       ).join('\n')
     );
     setRegisteredBusinessInfo(storeSettings.registeredBusinessInfo || '');
+    setDirectUpiEnabled(Boolean(storeSettings.directUpiEnabled));
+    setProductQrEnabled(storeSettings.productQrEnabled !== false);
+    setUpiId(storeSettings.upiId || '');
+    setUpiPayeeName(storeSettings.upiPayeeName || 'MYNTRAZON');
+    setUpiTransactionNote(storeSettings.upiTransactionNote || 'Myntrazon Order Payment');
   }, [storeSettings]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanUpiId = upiId.trim();
+    const cleanPayeeName = (upiPayeeName.trim() || 'MYNTRAZON').slice(0, 80);
+    const cleanUpiNote = (upiTransactionNote.trim() || 'Myntrazon Order Payment').slice(0, 80);
+    const { isValidUpiId } = await import('../../lib/upi');
+
+    if (directUpiEnabled && !isValidUpiId(cleanUpiId)) {
+      showToast('Please enter a valid UPI ID (example: name@bank) before enabling Direct UPI.', 'error');
+      return;
+    }
+    if (cleanUpiId && !isValidUpiId(cleanUpiId)) {
+      showToast('Invalid UPI ID format. Use name@bank format without spaces.', 'error');
+      return;
+    }
+
     setSaving(true);
     try {
       const cleanReturnDays = Math.min(90, Math.max(0, Number(returnWindowDays) || 0));
@@ -903,6 +929,11 @@ export const AdminSettingsTab: React.FC = () => {
         gstRate: cleanGstRate,
         promoStripMessages: cleanPromos,
         registeredBusinessInfo: registeredBusinessInfo.trim().slice(0, 300),
+        directUpiEnabled,
+        productQrEnabled,
+        upiId: cleanUpiId.slice(0, 165),
+        upiPayeeName: cleanPayeeName,
+        upiTransactionNote: cleanUpiNote,
         updatedAt: serverTimestamp(),
       });
       if (user) {
@@ -911,7 +942,7 @@ export const AdminSettingsTab: React.FC = () => {
           action: 'UPDATE_STORE_SETTINGS',
           entityType: 'settings',
           entityId: 'general',
-          details: `Maintenance: ${maintenanceMode ? 'ON' : 'OFF'}, Return window: ${cleanReturnDays}d, GST: ${gstNumber.trim() ? 'configured' : 'unset'}`,
+          details: `Maintenance: ${maintenanceMode ? 'ON' : 'OFF'}, Return window: ${cleanReturnDays}d, GST: ${gstNumber.trim() ? 'configured' : 'unset'}, Direct UPI: ${directUpiEnabled ? cleanUpiId : 'OFF'}, Product QR Upload: ${productQrEnabled ? 'ON' : 'OFF'}`,
           adminEmail: user.email || '',
           adminUid: user.uid,
         });
@@ -1068,6 +1099,74 @@ export const AdminSettingsTab: React.FC = () => {
             className="w-full h-10 px-3 border border-zinc-300 text-sm focus:border-zinc-900 focus:outline-none"
           />
         </div>
+      </div>
+
+      <div className="border-t border-zinc-200 pt-5 space-y-4">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-900">
+          Direct UPI Intent Payment Settings
+        </h3>
+        <label className="flex items-center gap-2.5 text-sm text-zinc-800 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={productQrEnabled}
+            onChange={(e) => setProductQrEnabled(e.target.checked)}
+            className="accent-rose-600 w-4 h-4"
+          />
+          Enable <strong>Optional Product QR Code Upload</strong> (shows optional per-product QR upload field in Add/Edit Product)
+        </label>
+        <label className="flex items-center gap-2.5 text-sm text-zinc-800 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={directUpiEnabled}
+            onChange={(e) => setDirectUpiEnabled(e.target.checked)}
+            className="accent-rose-600 w-4 h-4"
+          />
+          Enable <strong>Direct UPI Payment</strong> (opens Google Pay, PhonePe, Paytm, BHIM with pre-filled amount + desktop dynamic QR)
+        </label>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-semibold text-zinc-900 mb-1">
+              Merchant / Store UPI ID {directUpiEnabled ? '*' : '(Optional)'}
+            </label>
+            <input
+              type="text"
+              maxLength={165}
+              value={upiId}
+              onChange={(e) => setUpiId(e.target.value.replace(/\s+/g, ''))}
+              placeholder="merchantname@okicici"
+              className="w-full h-10 px-3 border border-zinc-300 text-sm font-mono focus:border-zinc-900 focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-zinc-900 mb-1">
+              Payee Display Name
+            </label>
+            <input
+              type="text"
+              maxLength={80}
+              value={upiPayeeName}
+              onChange={(e) => setUpiPayeeName(e.target.value)}
+              placeholder="MYNTRAZON"
+              className="w-full h-10 px-3 border border-zinc-300 text-sm focus:border-zinc-900 focus:outline-none"
+            />
+          </div>
+        </div>
+        <div>
+          <label className="block text-xs font-semibold text-zinc-900 mb-1">
+            Transaction Note (Shown in UPI App)
+          </label>
+          <input
+            type="text"
+            maxLength={80}
+            value={upiTransactionNote}
+            onChange={(e) => setUpiTransactionNote(e.target.value)}
+            placeholder="Myntrazon Order Payment"
+            className="w-full h-10 px-3 border border-zinc-300 text-sm focus:border-zinc-900 focus:outline-none"
+          />
+        </div>
+        <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 p-3 leading-relaxed">
+          <strong>Verification Note:</strong> Direct UPI Intent pre-fills your UPI ID and exact payable amount in the customer&apos;s UPI app and generates a dynamic QR code for desktop users. Orders stay <strong>Payment Verification Pending</strong> until you verify the UTR / screenshot manually. Fully automatic server-side verification requires connecting a Payment Gateway (e.g., Razorpay or Cashfree) with backend webhook credentials.
+        </p>
       </div>
 
       <button type="submit" disabled={saving} className="px-6 h-10 bg-zinc-900 text-white text-xs font-semibold cursor-pointer">

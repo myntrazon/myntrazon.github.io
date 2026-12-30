@@ -170,7 +170,9 @@
         "couponCode": { "type": "string", "maxLength": 40 },
         "statusHistory": { "type": "array" },
         "invoiceNumber": { "type": "string", "maxLength": 60 },
-        "paymentMethod": { "type": "string", "enum": ["UPI_QR"] },
+        "paymentMethod": { "type": "string", "enum": ["UPI_QR", "UPI_INTENT"] },
+        "transactionId": { "type": "string", "maxLength": 80 },
+        "upiApp": { "type": "string", "maxLength": 30 },
         "utrNumber": { "type": "string", "maxLength": 80 },
         "hasScreenshot": { "type": "boolean" },
         "status": {
@@ -274,6 +276,11 @@
         "gstRate": { "type": "number" },
         "promoStripMessages": { "type": "array" },
         "registeredBusinessInfo": { "type": "string", "maxLength": 300 },
+        "upiId": { "type": "string", "maxLength": 165 },
+        "upiPayeeName": { "type": "string", "maxLength": 80 },
+        "upiTransactionNote": { "type": "string", "maxLength": 80 },
+        "directUpiEnabled": { "type": "boolean" },
+        "productQrEnabled": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["supportEmail", "adminOnline", "updatedAt"]
@@ -434,6 +441,19 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["email", "createdAt"]
+    },
+    "UtrClaim": {
+      "title": "UtrClaim",
+      "description": "Atomic duplicate-UTR prevention lock tied to a single order ID",
+      "type": "object",
+      "properties": {
+        "utrKey": { "type": "string", "minLength": 6, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "amount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["utrKey", "orderId", "userId", "amount", "createdAt"]
     }
   },
   "firestore": {
@@ -532,6 +552,10 @@
     "/category_tiles/{tileId}": {
       "schema": { "$ref": "#/entities/CategoryTile" },
       "description": "Homepage Shop By Category grid tiles"
+    },
+    "/utr_claims/{utrKey}": {
+      "schema": { "$ref": "#/entities/UtrClaim" },
+      "description": "Atomic duplicate-UTR prevention claims"
     }
   }
 }

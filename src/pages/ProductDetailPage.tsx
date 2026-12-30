@@ -501,7 +501,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId 
               className="w-full h-12 bg-rose-600 hover:bg-rose-700 disabled:bg-zinc-300 disabled:text-zinc-600 disabled:cursor-not-allowed text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               <QrCode className="w-4 h-4" />
-              {outOfStock ? 'OUT OF STOCK' : `Buy Now · Pay ${formatINR(product.price * quantity)} via UPI QR`}
+              {outOfStock ? 'OUT OF STOCK' : 'Buy Now'}
             </button>
 
             <div className="grid grid-cols-2 gap-3">

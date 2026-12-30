@@ -18,6 +18,7 @@ import {
   limit,
   query,
   serverTimestamp,
+  setDoc,
   updateDoc,
   where,
   writeBatch,
@@ -37,7 +38,9 @@ import { SafeImage } from '../../components/SafeImage';
 const QUICK_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'Free Size', '38', '40', '42', 'UK 7', 'UK 8', 'UK 9', 'UK 10'];
 
 export const AdminProductsTab: React.FC = () => {
-  const { user, refreshCatalog, showToast, resolveCategoryName } = useStore();
+  const { user, storeSettings, refreshCatalog, showToast, resolveCategoryName } = useStore();
+  const productQrEnabled = storeSettings.productQrEnabled !== false;
+  const [togglingQrFeature, setTogglingQrFeature] = useState(false);
   const [allProducts, setAllProducts] = useState<Product[]>([]);
   const [dbCategories, setDbCategories] = useState<CategoryTileDoc[]>([]);
   const [catsLoading, setCatsLoading] = useState(true);
@@ -58,6 +61,7 @@ export const AdminProductsTab: React.FC = () => {
   const [customSize, setCustomSize] = useState('');
   const [price, setPrice] = useState('');
   const [qrImageData, setQrImageData] = useState('');
+  const [hadExistingQr, setHadExistingQr] = useState(false);
   const [selectedCategoryId, setSelectedCategoryId] = useState('');
 
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
@@ -152,6 +156,54 @@ export const AdminProductsTab: React.FC = () => {
     }
   };
 
+  const handleToggleProductQrFeature = async () => {
+    if (togglingQrFeature) return;
+    const nextValue = !productQrEnabled;
+    setTogglingQrFeature(true);
+    try {
+      await setDoc(doc(db, 'store_settings', 'general'), {
+        supportEmail: (storeSettings.supportEmail || 'support@myntrazon.com').slice(0, 150),
+        adminOnline: Boolean(storeSettings.adminOnline),
+        maintenanceMode: Boolean(storeSettings.maintenanceMode),
+        maintenanceMessage: (storeSettings.maintenanceMessage || '').slice(0, 400),
+        returnWindowDays: typeof storeSettings.returnWindowDays === 'number' ? storeSettings.returnWindowDays : 7,
+        gstNumber: (storeSettings.gstNumber || '').slice(0, 30),
+        gstRate: typeof storeSettings.gstRate === 'number' ? storeSettings.gstRate : 0,
+        promoStripMessages: Array.isArray(storeSettings.promoStripMessages)
+          ? storeSettings.promoStripMessages.slice(0, 8)
+          : [],
+        registeredBusinessInfo: (storeSettings.registeredBusinessInfo || '').slice(0, 300),
+        upiId: (storeSettings.upiId || '').slice(0, 165),
+        upiPayeeName: (storeSettings.upiPayeeName || 'MYNTRAZON').slice(0, 80),
+        upiTransactionNote: (storeSettings.upiTransactionNote || 'Myntrazon Order Payment').slice(0, 80),
+        directUpiEnabled: Boolean(storeSettings.directUpiEnabled),
+        productQrEnabled: nextValue,
+        updatedAt: serverTimestamp(),
+      });
+      if (user) {
+        const { recordAdminLog } = await import('../../lib/audit');
+        await recordAdminLog({
+          action: 'TOGGLE_PRODUCT_QR_FEATURE',
+          entityType: 'settings',
+          entityId: 'general',
+          details: `Optional Product QR Upload ${nextValue ? 'ENABLED' : 'DISABLED'}`,
+          adminEmail: user.email || '',
+          adminUid: user.uid,
+        });
+      }
+      showToast(
+        nextValue
+          ? 'Optional Product QR Code Upload enabled.'
+          : 'Product QR Code Upload hidden (existing saved QR codes are kept safe).',
+        'success'
+      );
+    } catch (err) {
+      showToast(extractErrorMessage(err), 'error');
+    } finally {
+      setTogglingQrFeature(false);
+    }
+  };
+
   const openCreateForm = () => {
     setEditing(null);
     setPhotos([]);
@@ -161,6 +213,7 @@ export const AdminProductsTab: React.FC = () => {
     setCustomSize('');
     setPrice('');
     setQrImageData('');
+    setHadExistingQr(false);
     setSelectedCategoryId('');
     setFormError('');
     setFormOpen(true);
@@ -197,12 +250,15 @@ export const AdminProductsTab: React.FC = () => {
     }
     setPhotos(imgs);
 
-    // Load current product-specific QR code
+    // Load current product-specific QR code (if any)
     try {
       const qrSnap = await getDoc(doc(db, 'product_qrs', prod.id));
-      setQrImageData(qrSnap.exists() ? String(qrSnap.data().qrImageData || '') : '');
+      const existingData = qrSnap.exists() ? String(qrSnap.data().qrImageData || '') : '';
+      setQrImageData(existingData);
+      setHadExistingQr(Boolean(existingData));
     } catch {
       setQrImageData('');
+      setHadExistingQr(false);
     }
   };
 
@@ -295,10 +351,6 @@ export const AdminProductsTab: React.FC = () => {
       setFormError('Please enter a valid selling price.');
       return;
     }
-    if (!qrImageData) {
-      setFormError('Please upload a dedicated payment QR code for this product.');
-      return;
-    }
 
     submittingRef.current = true;
     setSaving(true);
@@ -356,13 +408,19 @@ export const AdminProductsTab: React.FC = () => {
 
       batch.set(prodRef, productPayload);
 
-      // Save strictly isolated product QR document
-      batch.set(doc(db, 'product_qrs', productId), {
-        productId,
-        qrImageData,
-        updatedBy: user.uid,
-        updatedAt: serverTimestamp(),
-      });
+      // Save, replace, or remove strictly isolated product QR document (optional)
+      if (productQrEnabled) {
+        if (qrImageData) {
+          batch.set(doc(db, 'product_qrs', productId), {
+            productId,
+            qrImageData,
+            updatedBy: user.uid,
+            updatedAt: serverTimestamp(),
+          });
+        } else if (editing && hadExistingQr) {
+          batch.delete(doc(db, 'product_qrs', productId));
+        }
+      }
 
       await batch.commit();
       setFormOpen(false);
@@ -437,9 +495,13 @@ export const AdminProductsTab: React.FC = () => {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="font-display text-xl font-semibold text-zinc-900">Products & QR Codes</h2>
+          <h2 className="font-display text-xl font-semibold text-zinc-900">
+            {productQrEnabled ? 'Products & Optional QR Codes' : 'Products'}
+          </h2>
           <p className="text-xs text-zinc-600 mt-0.5">
-            Every product carries its own separately uploaded UPI payment QR code.
+            {productQrEnabled
+              ? 'QR code upload is optional per product. Each uploaded QR stays isolated to its own product.'
+              : 'Product QR code upload is currently disabled. Enable the toggle below whenever you want to attach QR codes.'}
           </p>
         </div>
 
@@ -464,6 +526,46 @@ export const AdminProductsTab: React.FC = () => {
             Add New Product
           </button>
         </div>
+      </div>
+
+      {/* Master Toggle for Optional Product QR Code Upload */}
+      <div className="border border-zinc-200 bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-start gap-3">
+          <QrCode className={`w-5 h-5 mt-0.5 shrink-0 ${productQrEnabled ? 'text-rose-600' : 'text-zinc-400'}`} />
+          <div>
+            <p className="text-sm font-semibold text-zinc-900">
+              Product QR Code Upload (Optional Feature)
+            </p>
+            <p className="text-xs text-zinc-600 mt-0.5">
+              {productQrEnabled
+                ? 'Enabled — Add/Edit Product form shows an optional QR code upload field. Products can still be published without a QR code.'
+                : 'Disabled — QR code upload field is hidden from Add/Edit Product forms. Previously uploaded QR codes remain saved safely.'}
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={productQrEnabled}
+          disabled={togglingQrFeature}
+          onClick={() => void handleToggleProductQrFeature()}
+          className={`shrink-0 inline-flex items-center gap-2 px-4 h-9 text-xs font-semibold border transition-colors cursor-pointer disabled:opacity-60 ${
+            productQrEnabled
+              ? 'bg-emerald-700 border-emerald-700 text-white hover:bg-emerald-800'
+              : 'bg-zinc-100 border-zinc-300 text-zinc-800 hover:bg-zinc-200'
+          }`}
+        >
+          <span
+            className={`w-2 h-2 rounded-full ${
+              productQrEnabled ? 'bg-white' : 'bg-zinc-400'
+            }`}
+          />
+          {togglingQrFeature
+            ? 'Updating...'
+            : productQrEnabled
+            ? 'Enabled (Tap to Disable)'
+            : 'Disabled (Tap to Enable)'}
+        </button>
       </div>
 
       {/* Dynamic Category Filter */}
@@ -503,7 +605,7 @@ export const AdminProductsTab: React.FC = () => {
         <div className="border border-zinc-200 bg-zinc-50 p-10 text-center space-y-3">
           <p className="text-sm font-semibold text-zinc-900">No products published yet</p>
           <p className="text-xs text-zinc-600 max-w-md mx-auto">
-            Add your first product with its dedicated QR code, or load the starter collection of 10 curated products with unique generated UPI QR codes.
+            Add your first product (with or without a QR code), or load the starter collection of curated products.
           </p>
         </div>
       ) : displayedProducts.length === 0 ? (
@@ -557,7 +659,7 @@ export const AdminProductsTab: React.FC = () => {
                   className="inline-flex items-center gap-1 px-3 h-8 border border-zinc-300 text-xs font-medium text-zinc-800 hover:bg-zinc-50 cursor-pointer"
                 >
                   <Edit3 className="w-3.5 h-3.5" />
-                  Edit / Category / QR
+                  {productQrEnabled ? 'Edit / Category / QR' : 'Edit / Category'}
                 </button>
                 <button
                   type="button"
@@ -597,7 +699,11 @@ export const AdminProductsTab: React.FC = () => {
           <div className="bg-white w-full max-w-2xl border border-zinc-200 shadow-2xl my-auto max-h-[92vh] overflow-y-auto">
             <div className="px-6 py-4 border-b border-zinc-200 flex items-center justify-between sticky top-0 bg-white z-10">
               <h3 className="font-display text-xl font-semibold text-zinc-900">
-                {editing ? 'Edit Product & Payment QR' : 'Upload New Product'}
+                {editing
+                  ? productQrEnabled
+                    ? 'Edit Product & Payment QR'
+                    : 'Edit Product'
+                  : 'Upload New Product'}
               </h3>
               <button
                 type="button"
@@ -805,41 +911,64 @@ export const AdminProductsTab: React.FC = () => {
                 />
               </div>
 
-              {/* 6. Product Payment QR Code */}
-              <div className="border border-zinc-200 bg-zinc-50 p-4 space-y-3">
-                <label className="flex items-center gap-2 text-xs font-semibold text-zinc-900">
-                  <QrCode className="w-4 h-4 text-rose-600" />
-                  6. Product Payment QR Code *
-                </label>
-                <div className="flex flex-col sm:flex-row sm:items-center gap-4">
-                  {qrImageData ? (
-                    <div className="relative w-28 h-28 bg-white border border-zinc-300 p-1.5 shrink-0">
-                      <img src={qrImageData} alt="Product UPI QR" className="w-full h-full object-contain" />
-                    </div>
-                  ) : (
-                    <div className="w-28 h-28 border border-dashed border-zinc-400 bg-white flex items-center justify-center text-[11px] text-zinc-500 shrink-0">
-                      No QR yet
-                    </div>
-                  )}
-
-                  <div className="space-y-2">
-                    <label className="inline-flex items-center gap-2 px-4 h-9 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold cursor-pointer">
-                      <Upload className="w-3.5 h-3.5" />
-                      {uploadingQr ? 'Optimizing QR...' : qrImageData ? 'Replace QR Code' : 'Upload QR Code'}
-                      <input type="file" accept="image/*" onChange={handleQrUpload} className="hidden" />
+              {/* 6. Product Payment QR Code (Optional — shown only when Master Toggle is enabled) */}
+              {productQrEnabled && (
+                <div className="border border-zinc-200 bg-zinc-50 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="flex items-center gap-2 text-xs font-semibold text-zinc-900">
+                      <QrCode className="w-4 h-4 text-rose-600" />
+                      6. Product Payment QR Code <span className="font-normal text-zinc-500">(Optional)</span>
                     </label>
-                    {qrImageData && (
-                      <p className="text-[11px] text-emerald-700 flex items-center gap-1">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        Unique QR ready for this product only
-                      </p>
+                    <span className="text-[11px] font-medium text-zinc-500">
+                      Not mandatory
+                    </span>
+                  </div>
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                    {qrImageData ? (
+                      <div className="relative w-28 h-28 bg-white border border-zinc-300 p-1.5 shrink-0">
+                        <img src={qrImageData} alt="Product UPI QR" className="w-full h-full object-contain" />
+                      </div>
+                    ) : (
+                      <div className="w-28 h-28 border border-dashed border-zinc-400 bg-white flex items-center justify-center text-[11px] text-zinc-500 shrink-0 text-center px-2">
+                        No QR attached
+                      </div>
                     )}
-                    <p className="text-[11px] text-zinc-500">
-                      Customers purchasing this item will see ONLY this uploaded QR code.
-                    </p>
+
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap gap-2">
+                        <label className="inline-flex items-center gap-2 px-4 h-9 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold cursor-pointer">
+                          <Upload className="w-3.5 h-3.5" />
+                          {uploadingQr ? 'Optimizing QR...' : qrImageData ? 'Replace QR Code' : 'Upload QR Code'}
+                          <input type="file" accept="image/*" onChange={handleQrUpload} className="hidden" />
+                        </label>
+                        {qrImageData && (
+                          <button
+                            type="button"
+                            onClick={() => setQrImageData('')}
+                            className="inline-flex items-center gap-1.5 px-3 h-9 border border-rose-300 bg-white hover:bg-rose-50 text-rose-700 text-xs font-semibold cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Remove QR
+                          </button>
+                        )}
+                      </div>
+                      {qrImageData ? (
+                        <p className="text-[11px] text-emerald-700 flex items-center gap-1">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Unique QR saved strictly for this product only
+                        </p>
+                      ) : editing && hadExistingQr ? (
+                        <p className="text-[11px] text-amber-700">
+                          QR removed — click &quot;Save Changes&quot; to delete it from this product.
+                        </p>
+                      ) : null}
+                      <p className="text-[11px] text-zinc-500">
+                        Optional: leave blank to publish without a product QR code. If uploaded, customers viewing this item will see ONLY this product&apos;s QR code.
+                      </p>
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
 
               <div className="flex justify-end gap-3 pt-2 border-t border-zinc-100">
                 <button

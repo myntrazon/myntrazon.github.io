@@ -1,10 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
+  Check,
   CheckCircle2,
+  Copy,
+  ExternalLink,
   QrCode,
   ShieldCheck,
+  Smartphone,
   Tag,
   Upload,
 } from 'lucide-react';
@@ -14,6 +18,16 @@ import { useStore } from '../context/StoreContext';
 import { Address, CouponDoc, Product, ProductQR, ServiceablePincodeDoc } from '../types';
 import { compressImageFile, createOrderId, extractErrorMessage, formatINR } from '../lib/media';
 import { buildInvoiceNumber } from '../lib/invoice';
+import {
+  buildUpiUri,
+  createTransactionRef,
+  generateDynamicUpiQr,
+  getUpiAppLabel,
+  isMobileDevice,
+  isValidUpiId,
+  normalizeUtrKey,
+  UpiAppKey,
+} from '../lib/upi';
 import { SafeImage } from '../components/SafeImage';
 
 interface CheckoutPageProps {
@@ -30,6 +44,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   const {
     user,
     products,
+    storeSettings,
     getAvailableStock,
     calculateShipping,
     openAuthModal,
@@ -64,6 +79,15 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   const [couponMsg, setCouponMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [checkingCoupon, setCheckingCoupon] = useState(false);
 
+  // Direct UPI Intent & Dynamic QR state
+  const [transactionRef] = useState(() => createTransactionRef());
+  const [dynamicQrDataUrl, setDynamicQrDataUrl] = useState('');
+  const [selectedUpiApp, setSelectedUpiApp] = useState<UpiAppKey | ''>('');
+  const [paymentMethodUsed, setPaymentMethodUsed] = useState<'UPI_INTENT' | 'UPI_QR'>('UPI_QR');
+  const [returnedFromUpiApp, setReturnedFromUpiApp] = useState(false);
+  const [copiedField, setCopiedField] = useState<'upi' | 'amount' | 'txn' | null>(null);
+  const waitingForUpiReturnRef = useRef(false);
+
   // Payment proof
   const [utrNumber, setUtrNumber] = useState('');
   const [screenshotData, setScreenshotData] = useState('');
@@ -72,6 +96,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
   const [confirmedOrderId, setConfirmedOrderId] = useState('');
+  const [confirmedMethod, setConfirmedMethod] = useState<'UPI_INTENT' | 'UPI_QR'>('UPI_QR');
 
   useEffect(() => {
     let active = true;
@@ -99,18 +124,20 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
           );
         }
 
-        // CRITICAL: Fetch strictly this product's own QR document
-        const qrSnap = await getDoc(doc(db, 'product_qrs', loadedProd.id));
-        if (!active) return;
-        if (qrSnap.exists()) {
-          const qrDoc = qrSnap.data() as ProductQR;
-          if (qrDoc.productId === loadedProd.id && qrDoc.qrImageData) {
-            setProductQr(qrDoc);
+        // CRITICAL: Fetch strictly this product's own QR document only when feature is enabled
+        if (storeSettings.productQrEnabled !== false) {
+          const qrSnap = await getDoc(doc(db, 'product_qrs', loadedProd.id));
+          if (!active) return;
+          if (qrSnap.exists()) {
+            const qrDoc = qrSnap.data() as ProductQR;
+            if (qrDoc.productId === loadedProd.id && qrDoc.qrImageData) {
+              setProductQr(qrDoc);
+            } else {
+              setQrError('QR record mismatch detected for this product. Please contact support.');
+            }
           } else {
-            setQrError('QR record mismatch detected for this product. Please contact support.');
+            setQrError('No payment QR code has been uploaded for this product yet.');
           }
-        } else {
-          setQrError('No payment QR code has been uploaded for this product yet.');
         }
       } catch (err) {
         if (active) setQrError(extractErrorMessage(err));
@@ -122,7 +149,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
     return () => {
       active = false;
     };
-  }, [productId]);
+  }, [productId, storeSettings.productQrEnabled]);
 
   useEffect(() => {
     if (!user) return;
@@ -183,6 +210,113 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   const finalPayable = Math.max(0, subtotal + shippingCharge - discountAmount);
   const availableStock = product ? getAvailableStock(product.id, selectedSize) : null;
   const outOfStock = availableStock !== null && availableStock < quantity;
+
+  const configuredUpiId = (storeSettings.upiId || '').trim();
+  const productQrEnabled = storeSettings.productQrEnabled !== false;
+  const directUpiReady = Boolean(storeSettings.directUpiEnabled && isValidUpiId(configuredUpiId));
+  const hasValidStaticQr = Boolean(productQrEnabled && product && productQr && productQr.productId === product.id);
+  const qrProductMismatch = Boolean(productQrEnabled && product && productQr && productQr.productId !== product.id);
+  const canSubmitOrder = Boolean(product && !qrProductMismatch && (directUpiReady || hasValidStaticQr));
+  const upiPayeeName = (storeSettings.upiPayeeName || 'MYNTRAZON').trim();
+  const upiNote = (
+    storeSettings.upiTransactionNote ||
+    (product ? `Myntrazon ${product.title}` : 'Myntrazon Order Payment')
+  ).slice(0, 80);
+
+  // Generate dynamic exact-amount UPI QR whenever amount/UPI config changes
+  useEffect(() => {
+    let active = true;
+    if (!directUpiReady || finalPayable <= 0) {
+      setDynamicQrDataUrl('');
+      return;
+    }
+    const uri = buildUpiUri({
+      upiId: configuredUpiId,
+      payeeName: upiPayeeName,
+      amount: finalPayable,
+      note: upiNote,
+      transactionRef,
+      scheme: 'upi',
+    });
+    generateDynamicUpiQr(uri)
+      .then((url) => {
+        if (active) setDynamicQrDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setDynamicQrDataUrl('');
+      });
+    return () => {
+      active = false;
+    };
+  }, [directUpiReady, configuredUpiId, upiPayeeName, upiNote, finalPayable, transactionRef]);
+
+  // Default to UPI_INTENT when Direct UPI is enabled
+  useEffect(() => {
+    if (directUpiReady) {
+      setPaymentMethodUsed('UPI_INTENT');
+    } else if (hasValidStaticQr) {
+      setPaymentMethodUsed('UPI_QR');
+    }
+  }, [directUpiReady, hasValidStaticQr]);
+
+  // Detect return from external UPI app (never auto-marks payment as successful)
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible' && waitingForUpiReturnRef.current) {
+        waitingForUpiReturnRef.current = false;
+        setReturnedFromUpiApp(true);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, []);
+
+  const handleCopyText = async (value: string, field: 'upi' | 'amount' | 'txn', label: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedField(field);
+      showToast(`${label} copied`, 'success');
+      window.setTimeout(() => setCopiedField((prev) => (prev === field ? null : prev)), 2000);
+    } catch {
+      showToast(`Could not copy ${label.toLowerCase()}`, 'error');
+    }
+  };
+
+  const handleLaunchUpiApp = (scheme: UpiAppKey) => {
+    if (!directUpiReady || finalPayable <= 0) {
+      showToast('Direct UPI payment is not configured yet.', 'error');
+      return;
+    }
+    setSelectedUpiApp(scheme);
+    setPaymentMethodUsed('UPI_INTENT');
+    setFormError('');
+
+    const uri = buildUpiUri({
+      upiId: configuredUpiId,
+      payeeName: upiPayeeName,
+      amount: finalPayable,
+      note: upiNote,
+      transactionRef,
+      scheme,
+    });
+
+    if (isMobileDevice()) {
+      waitingForUpiReturnRef.current = true;
+      window.location.href = uri;
+      // Fallback hint if no app handles the intent scheme
+      window.setTimeout(() => {
+        if (document.visibilityState === 'visible') {
+          setReturnedFromUpiApp(true);
+        }
+      }, 2200);
+    } else {
+      setReturnedFromUpiApp(true);
+      showToast(
+        'UPI apps open directly on mobile. On desktop, scan the Dynamic UPI QR code below.',
+        'neutral'
+      );
+    }
+  };
 
   const handleApplyCoupon = async () => {
     const code = couponInput.trim().toUpperCase();
@@ -272,8 +406,8 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
       openAuthModal('Please sign in to submit your order securely.');
       return;
     }
-    if (!product || !productQr || productQr.productId !== product.id) {
-      setFormError('Valid product-specific QR code is required before placing an order.');
+    if (!product || qrProductMismatch || !canSubmitOrder) {
+      setFormError('A valid payment method (Direct UPI or product-specific QR code) is required before placing an order.');
       return;
     }
     if (outOfStock) {
@@ -288,10 +422,25 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
       setFormError('Please enter a valid 10-digit mobile number.');
       return;
     }
-    if (!utrNumber.trim() && !screenshotData) {
-      setFormError('Please upload your payment screenshot or enter the UPI Transaction ID / UTR number.');
+    const trimmedUtr = utrNumber.trim();
+    const utrKey = normalizeUtrKey(trimmedUtr);
+    if (!trimmedUtr && !screenshotData) {
+      setFormError('Please enter your UPI Transaction ID / UTR number and/or upload the payment screenshot.');
       return;
     }
+    if (trimmedUtr && utrKey.length < 6) {
+      setFormError('Please enter a valid UTR / Transaction Reference ID (at least 6 alphanumeric characters).');
+      return;
+    }
+
+    const finalMethod: 'UPI_INTENT' | 'UPI_QR' =
+      directUpiReady && (paymentMethodUsed === 'UPI_INTENT' || !hasValidStaticQr)
+        ? 'UPI_INTENT'
+        : 'UPI_QR';
+    const finalUpiApp =
+      finalMethod === 'UPI_INTENT'
+        ? getUpiAppLabel(selectedUpiApp || 'upi')
+        : 'Product QR';
 
     setSubmitting(true);
     const newOrderId = createOrderId();
@@ -317,8 +466,10 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
         statusHistory: [
           { status: 'Payment Verification Pending', date: dateLabel },
         ],
-        paymentMethod: 'UPI_QR',
-        utrNumber: utrNumber.trim().slice(0, 80),
+        paymentMethod: finalMethod,
+        transactionId: transactionRef,
+        upiApp: finalUpiApp,
+        utrNumber: trimmedUtr.slice(0, 80),
         hasScreenshot: Boolean(screenshotData),
         status: 'Payment Verification Pending',
         customerName: fullName.trim().slice(0, 120),
@@ -342,14 +493,32 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
         });
       }
 
+      if (utrKey.length >= 6) {
+        batch.set(doc(db, 'utr_claims', utrKey), {
+          utrKey,
+          orderId: newOrderId,
+          userId: user.uid,
+          amount: finalPayable,
+          createdAt: serverTimestamp(),
+        });
+      }
+
       await batch.commit();
+      setConfirmedMethod(finalMethod);
       setConfirmedOrderId(newOrderId);
       showToast('Order submitted for payment verification.', 'success');
     } catch (err) {
-      try {
-        handleFirestoreError(err, OperationType.CREATE, `orders/${newOrderId}`);
-      } catch (wrapped) {
-        setFormError(extractErrorMessage(wrapped));
+      const code = (err as { code?: string })?.code || '';
+      if (utrKey.length >= 6 && (code === 'permission-denied' || code === 'already-exists')) {
+        setFormError(
+          'This UTR number may already have been used for another order, or submission was blocked. Please double-check your UTR number (each UTR can only be used once).'
+        );
+      } else {
+        try {
+          handleFirestoreError(err, OperationType.CREATE, `orders/${newOrderId}`);
+        } catch (wrapped) {
+          setFormError(extractErrorMessage(wrapped));
+        }
       }
     } finally {
       setSubmitting(false);
@@ -376,6 +545,16 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
             <div className="flex justify-between gap-4">
               <span className="text-zinc-500">Order ID</span>
               <span className="font-mono font-semibold text-zinc-900">{confirmedOrderId}</span>
+            </div>
+            <div className="flex justify-between gap-4">
+              <span className="text-zinc-500">Transaction Ref</span>
+              <span className="font-mono font-medium text-zinc-900">{transactionRef}</span>
+            </div>
+            <div className="flex justify-between gap-4">
+              <span className="text-zinc-500">Payment Mode</span>
+              <span className="font-medium text-zinc-900">
+                {confirmedMethod === 'UPI_INTENT' ? 'Direct UPI Intent' : 'Product UPI QR'}
+              </span>
             </div>
             <div className="flex justify-between gap-4">
               <span className="text-zinc-500">Product</span>
@@ -451,7 +630,9 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
             Secure Online Checkout
           </h1>
           <p className="mt-1 text-sm text-zinc-600">
-            Product-specific UPI QR payment only. Cash On Delivery is disabled.
+            {directUpiReady
+              ? 'Pay directly via UPI App (Google Pay, PhonePe, Paytm, BHIM) or scan UPI QR. Cash On Delivery is disabled.'
+              : 'Product-specific UPI QR payment only. Cash On Delivery is disabled.'}
           </p>
         </div>
         <span className="text-xs font-semibold text-rose-600 flex items-center gap-1.5">
@@ -566,13 +747,18 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
             <p className="text-xs text-zinc-600 leading-relaxed">
               Transfer the exact final amount of{' '}
               <strong className="text-zinc-900 tabular-nums">{formatINR(finalPayable)}</strong>{' '}
-              using this product&apos;s UPI QR code, then provide your UTR number and/or upload the screenshot.
+              {directUpiReady ? 'using Direct UPI Pay or the QR code' : "using this product's UPI QR code"}, then provide your UTR number and/or upload the screenshot.
             </p>
+            {returnedFromUpiApp && (
+              <div className="p-3 bg-blue-50 border border-blue-200 text-xs text-blue-900 leading-relaxed">
+                Returned from UPI app. Payment is <strong>not</strong> marked successful automatically — please enter your 12-digit UTR / Transaction ID and/or upload your payment screenshot below so our team can verify it.
+              </div>
+            )}
             <input
               type="text"
               value={utrNumber}
               onChange={(e) => setUtrNumber(e.target.value)}
-              placeholder="UPI Transaction ID / UTR Number"
+              placeholder="UPI Transaction ID / UTR Number (duplicate UTRs are blocked)"
               className="w-full h-10 px-3 border border-zinc-300 text-sm font-mono focus:border-zinc-900 focus:outline-none"
             />
             <label className="flex flex-col items-center justify-center border border-dashed border-zinc-400 hover:border-zinc-900 bg-zinc-50 p-5 cursor-pointer">
@@ -661,43 +847,150 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
             )}
           </div>
 
-          <div className="border-2 border-zinc-900 p-6 bg-white text-center space-y-4">
-            <div className="flex items-center justify-center gap-2 text-zinc-900">
-              <QrCode className="w-4 h-4 text-rose-600" />
-              <h2 className="text-sm font-semibold uppercase tracking-wide">
-                Scan Product UPI QR Code
-              </h2>
-            </div>
-
-            {productQr ? (
-              <>
-                <div className="mx-auto w-56 max-w-full p-2.5 bg-white border border-zinc-200">
-                  <img
-                    src={productQr.qrImageData}
-                    alt={`Payment QR code for ${product.title}`}
-                    className="w-full h-auto object-contain mx-auto"
-                  />
+          {directUpiReady && (
+            <div className="border-2 border-rose-600 p-5 bg-white space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-zinc-900">
+                  <Smartphone className="w-4 h-4 text-rose-600" />
+                  <h2 className="text-sm font-semibold uppercase tracking-wide">
+                    Direct UPI Payment
+                  </h2>
                 </div>
-                <div className="space-y-1">
-                  <p className="text-2xl font-semibold text-zinc-900 tabular-nums">
-                    Pay {formatINR(finalPayable)}
-                  </p>
-                  <p className="text-[11px] text-zinc-500 font-mono">
-                    Product QR ID: {product.id}
-                  </p>
-                  {(shippingCharge > 0 || discountAmount > 0 || quantity > 1) && (
-                    <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 p-2 mt-2 leading-relaxed">
-                      If using a static QR code, please manually enter the exact final payable amount <strong>{formatINR(finalPayable)}</strong> in your UPI app.
-                    </p>
-                  )}
-                </div>
-              </>
-            ) : (
-              <div className="p-5 bg-rose-50 border border-rose-200 text-xs text-rose-800">
-                {qrError || 'Payment QR code unavailable.'}
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-rose-600">
+                  Exact Amount
+                </span>
               </div>
-            )}
-          </div>
+
+              <div className="bg-zinc-50 border border-zinc-200 p-3 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-zinc-500">UPI ID</span>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyText(configuredUpiId, 'upi', 'UPI ID')}
+                    className="inline-flex items-center gap-1.5 font-mono font-semibold text-zinc-900 hover:text-rose-600 cursor-pointer"
+                  >
+                    <span className="truncate max-w-[170px]">{configuredUpiId}</span>
+                    {copiedField === 'upi' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-zinc-500">Amount</span>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyText(finalPayable.toFixed(2), 'amount', 'Amount')}
+                    className="inline-flex items-center gap-1.5 font-semibold text-zinc-900 tabular-nums hover:text-rose-600 cursor-pointer"
+                  >
+                    <span>{formatINR(finalPayable)}</span>
+                    {copiedField === 'amount' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-zinc-500">Transaction Ref</span>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyText(transactionRef, 'txn', 'Transaction Ref')}
+                    className="inline-flex items-center gap-1.5 font-mono text-[11px] text-zinc-700 hover:text-rose-600 cursor-pointer"
+                  >
+                    <span>{transactionRef}</span>
+                    {copiedField === 'txn' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={outOfStock || finalPayable <= 0}
+                onClick={() => handleLaunchUpiApp('upi')}
+                className="w-full h-11 bg-zinc-900 hover:bg-zinc-800 text-white text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+              >
+                <ExternalLink className="w-4 h-4" />
+                Pay Now · {formatINR(finalPayable)}
+              </button>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {(['gpay', 'phonepe', 'paytm', 'bhim'] as UpiAppKey[]).map((app) => (
+                  <button
+                    key={app}
+                    type="button"
+                    disabled={outOfStock || finalPayable <= 0}
+                    onClick={() => handleLaunchUpiApp(app)}
+                    className={`h-9 border text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                      selectedUpiApp === app
+                        ? 'border-rose-600 bg-rose-50 text-rose-700'
+                        : 'border-zinc-300 bg-white text-zinc-800 hover:border-zinc-900'
+                    }`}
+                  >
+                    {getUpiAppLabel(app)}
+                  </button>
+                ))}
+              </div>
+
+              {dynamicQrDataUrl && (
+                <div className="pt-3 border-t border-zinc-200 text-center space-y-2">
+                  <p className="text-[11px] font-medium text-zinc-600">
+                    Desktop or no UPI app? Scan this dynamic QR (amount pre-filled)
+                  </p>
+                  <div className="mx-auto w-48 max-w-full p-2 bg-white border border-zinc-200">
+                    <img
+                      src={dynamicQrDataUrl}
+                      alt={`Dynamic UPI QR for ${formatINR(finalPayable)}`}
+                      className="w-full h-auto object-contain mx-auto"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <p className="text-[11px] text-zinc-500 leading-relaxed text-center">
+                Opens your installed UPI app with UPI ID &amp; exact amount pre-filled. After paying, submit UTR/screenshot to complete order verification.
+              </p>
+            </div>
+          )}
+
+          {productQrEnabled && (productQr || !directUpiReady) && (
+            <div className={`${directUpiReady ? 'border border-zinc-200' : 'border-2 border-zinc-900'} p-5 bg-white text-center space-y-3`}>
+              <div className="flex items-center justify-center gap-2 text-zinc-900">
+                <QrCode className="w-4 h-4 text-rose-600" />
+                <h2 className="text-xs font-semibold uppercase tracking-wide">
+                  {directUpiReady ? 'Product-Specific UPI QR Code' : 'Scan Product UPI QR Code'}
+                </h2>
+              </div>
+
+              {productQr ? (
+                <>
+                  <div className={`mx-auto ${directUpiReady ? 'w-40' : 'w-56'} max-w-full p-2 bg-white border border-zinc-200`}>
+                    <img
+                      src={productQr.qrImageData}
+                      alt={`Payment QR code for ${product.title}`}
+                      className="w-full h-auto object-contain mx-auto"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <p className={`${directUpiReady ? 'text-lg' : 'text-2xl'} font-semibold text-zinc-900 tabular-nums`}>
+                      Pay {formatINR(finalPayable)}
+                    </p>
+                    <p className="text-[11px] text-zinc-500 font-mono">
+                      Product QR ID: {product.id}
+                    </p>
+                    {!directUpiReady && (shippingCharge > 0 || discountAmount > 0 || quantity > 1) && (
+                      <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 p-2 mt-2 leading-relaxed">
+                        If using a static QR code, please manually enter the exact final payable amount <strong>{formatINR(finalPayable)}</strong> in your UPI app.
+                      </p>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <div className="p-4 text-xs bg-rose-50 border border-rose-200 text-rose-800">
+                  {qrError || 'Payment QR code unavailable.'}
+                </div>
+              )}
+            </div>
+          )}
+
+          {!productQrEnabled && !directUpiReady && (
+            <div className="p-4 bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed">
+              No payment method is currently enabled. Please enable Direct UPI or Product QR Code Upload from Admin Panel.
+            </div>
+          )}
 
           {formError && (
             <div className="p-3 bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2">
@@ -708,7 +1001,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
 
           <button
             type="submit"
-            disabled={submitting || !productQr || uploadingProof || outOfStock}
+            disabled={submitting || !canSubmitOrder || uploadingProof || outOfStock}
             className="w-full h-12 bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold disabled:opacity-50 cursor-pointer"
           >
             {submitting ? 'Submitting Order...' : `Submit Order · ${formatINR(finalPayable)}`}

@@ -219,6 +219,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     gstRate: 0,
     promoStripMessages: DEFAULT_PROMO_STRIP_MESSAGES,
     registeredBusinessInfo: '',
+    upiId: '',
+    upiPayeeName: 'MYNTRAZON',
+    upiTransactionNote: 'Myntrazon Order Payment',
+    directUpiEnabled: false,
+    productQrEnabled: true,
   });
   const [cart, setCart] = useState<CartItem[]>([]);
   const [wishlist, setWishlist] = useState<WishlistItem[]>([]);
@@ -422,6 +427,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 ? data.promoStripMessages.filter((m) => typeof m === 'string' && m.trim().length > 0)
                 : DEFAULT_PROMO_STRIP_MESSAGES,
             registeredBusinessInfo: data.registeredBusinessInfo || '',
+            upiId: data.upiId || '',
+            upiPayeeName: data.upiPayeeName || 'MYNTRAZON',
+            upiTransactionNote: data.upiTransactionNote || 'Myntrazon Order Payment',
+            directUpiEnabled: Boolean(data.directUpiEnabled),
+            productQrEnabled: data.productQrEnabled !== false,
             updatedAt: data.updatedAt,
           });
         }

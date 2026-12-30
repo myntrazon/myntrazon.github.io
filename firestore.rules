@@ -223,7 +223,7 @@ service cloud.firestore {
           'orderId', 'userId', 'productId', 'qrProductId', 'productTitle',
           'productThumbnail', 'selectedSize', 'quantity', 'unitPrice', 'totalAmount',
           'shippingCharge', 'discountAmount', 'couponCode', 'statusHistory', 'invoiceNumber',
-          'paymentMethod', 'utrNumber', 'hasScreenshot', 'status',
+          'paymentMethod', 'transactionId', 'upiApp', 'utrNumber', 'hasScreenshot', 'status',
           'customerName', 'customerPhone', 'customerEmail',
           'addressLine', 'city', 'state', 'pinCode', 'adminNote',
           'createdAt', 'updatedAt'
@@ -238,7 +238,9 @@ service cloud.firestore {
         (data.quantity is int || data.quantity is float) && data.quantity >= 1 && data.quantity <= 20 &&
         (data.unitPrice is int || data.unitPrice is float) && data.unitPrice > 0 && data.unitPrice <= 1000000 &&
         (data.totalAmount is int || data.totalAmount is float) && data.totalAmount >= 0 && data.totalAmount <= 20000000 &&
-        data.paymentMethod == 'UPI_QR' &&
+        data.paymentMethod in ['UPI_QR', 'UPI_INTENT'] &&
+        (!('transactionId' in data) || (data.transactionId is string && data.transactionId.size() <= 80)) &&
+        (!('upiApp' in data) || (data.upiApp is string && data.upiApp.size() <= 30)) &&
         data.utrNumber is string && data.utrNumber.size() <= 80 &&
         data.hasScreenshot is bool &&
         isValidOrderStatus(data.status) &&
@@ -416,7 +418,8 @@ service cloud.firestore {
         data.keys().hasOnly([
           'supportEmail', 'adminOnline', 'maintenanceMode', 'maintenanceMessage',
           'returnWindowDays', 'gstNumber', 'gstRate', 'promoStripMessages',
-          'registeredBusinessInfo', 'updatedAt'
+          'registeredBusinessInfo', 'upiId', 'upiPayeeName', 'upiTransactionNote',
+          'directUpiEnabled', 'productQrEnabled', 'updatedAt'
         ]) &&
         data.supportEmail is string && data.supportEmail.size() >= 3 && data.supportEmail.size() <= 150 &&
         data.adminOnline is bool &&
@@ -427,6 +430,11 @@ service cloud.firestore {
         (!('gstRate' in data) || ((data.gstRate is int || data.gstRate is float) && data.gstRate >= 0 && data.gstRate <= 28)) &&
         (!('promoStripMessages' in data) || (data.promoStripMessages is list && data.promoStripMessages.size() <= 8)) &&
         (!('registeredBusinessInfo' in data) || (data.registeredBusinessInfo is string && data.registeredBusinessInfo.size() <= 300)) &&
+        (!('upiId' in data) || (data.upiId is string && data.upiId.size() <= 165 && (data.upiId.size() == 0 || data.upiId.matches('^[a-zA-Z0-9._-]+@[a-zA-Z0-9]{2,64}$')))) &&
+        (!('upiPayeeName' in data) || (data.upiPayeeName is string && data.upiPayeeName.size() <= 80)) &&
+        (!('upiTransactionNote' in data) || (data.upiTransactionNote is string && data.upiTransactionNote.size() <= 80)) &&
+        (!('directUpiEnabled' in data) || data.directUpiEnabled is bool) &&
+        (!('productQrEnabled' in data) || data.productQrEnabled is bool) &&
         data.updatedAt is timestamp;
     }
 
@@ -665,7 +673,7 @@ service cloud.firestore {
       allow create: if isSignedIn() && isValidId(orderId) &&
         isValidOrder(incoming(), orderId) &&
         incoming().userId == request.auth.uid &&
-        incoming().paymentMethod == 'UPI_QR' &&
+        incoming().paymentMethod in ['UPI_QR', 'UPI_INTENT'] &&
         incoming().qrProductId == incoming().productId &&
         incoming().status == 'Payment Verification Pending' &&
         incoming().adminNote == '' &&
@@ -733,6 +741,25 @@ service cloud.firestore {
           );
         allow update, delete: if isAdmin() && isValidId(chatId) && isValidId(messageId);
       }
+    }
+
+    match /utr_claims/{utrKey} {
+      allow get, list: if isAdmin();
+      allow create: if isSignedIn() &&
+        isValidId(utrKey) &&
+        utrKey.size() >= 6 &&
+        utrKey.size() <= 80 &&
+        !exists(/databases/$(database)/documents/utr_claims/$(utrKey)) &&
+        incoming().keys().hasAll(['utrKey', 'orderId', 'userId', 'amount', 'createdAt']) &&
+        incoming().keys().hasOnly(['utrKey', 'orderId', 'userId', 'amount', 'createdAt']) &&
+        incoming().utrKey is string && incoming().utrKey == utrKey &&
+        incoming().orderId is string && isValidId(incoming().orderId) &&
+        incoming().userId is string && incoming().userId == request.auth.uid &&
+        (incoming().amount is int || incoming().amount is float) && incoming().amount >= 0 && incoming().amount <= 20000000 &&
+        incoming().createdAt == request.time &&
+        existsAfter(/databases/$(database)/documents/orders/$(incoming().orderId));
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(utrKey);
     }
   }
 }

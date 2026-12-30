@@ -355,7 +355,9 @@ export interface Order {
   couponCode?: string;
   statusHistory?: StatusHistoryEntry[];
   invoiceNumber?: string;
-  paymentMethod: 'UPI_QR';
+  paymentMethod: 'UPI_QR' | 'UPI_INTENT';
+  transactionId?: string;
+  upiApp?: string;
   utrNumber: string;
   hasScreenshot: boolean;
   status: OrderStatus;
@@ -404,6 +406,11 @@ export interface StoreSettings {
   gstRate?: number;
   promoStripMessages?: string[];
   registeredBusinessInfo?: string;
+  upiId?: string;
+  upiPayeeName?: string;
+  upiTransactionNote?: string;
+  directUpiEnabled?: boolean;
+  productQrEnabled?: boolean;
   updatedAt?: Timestamp | null;
 }
 

@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import { CheckCircle2, Download, Eye, Search, X, XCircle } from 'lucide-react';
-import { doc, getDoc, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { ALL_ORDER_STATUSES, InventoryDoc, Order, OrderStatus, StatusHistoryEntry } from '../../types';
 import { extractErrorMessage, formatINR } from '../../lib/media';
+import { normalizeUtrKey } from '../../lib/upi';
 import { useStore } from '../../context/StoreContext';
 import { SafeImage } from '../../components/SafeImage';
 import { downloadOrderInvoicePdf } from '../../lib/invoice';
@@ -40,6 +41,7 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
   const [proofLoading, setProofLoading] = useState(false);
   const [adminNote, setAdminNote] = useState('');
   const [nextStatus, setNextStatus] = useState<OrderStatus>('Payment Verified');
+  const [releaseUtrLock, setReleaseUtrLock] = useState(false);
   const [updating, setUpdating] = useState(false);
 
   const filtered = useMemo(() => {
@@ -50,6 +52,7 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
         const q = search.trim().toLowerCase();
         return (
           o.orderId.toLowerCase().includes(q) ||
+          (o.transactionId || '').toLowerCase().includes(q) ||
           o.customerName.toLowerCase().includes(q) ||
           o.customerPhone.toLowerCase().includes(q) ||
           o.utrNumber.toLowerCase().includes(q)
@@ -63,6 +66,7 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
     setSelectedOrder(order);
     setAdminNote(order.adminNote || '');
     setNextStatus(order.status);
+    setReleaseUtrLock(false);
     setProofData('');
     if (order.hasScreenshot) {
       setProofLoading(true);
@@ -134,18 +138,32 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
         await adjustInventoryForOrder(order, 1);
       }
 
+      const utrKey = normalizeUtrKey(order.utrNumber);
+      let utrReleased = false;
+      if (status === 'Payment Rejected' && releaseUtrLock && utrKey.length >= 6) {
+        try {
+          await deleteDoc(doc(db, 'utr_claims', utrKey));
+          utrReleased = true;
+        } catch (err) {
+          console.warn('Could not release UTR lock:', err);
+        }
+      }
+
       if (user) {
         await recordAdminLog({
           action: status === 'Payment Verified' ? 'VERIFY_PAYMENT' : status === 'Payment Rejected' ? 'REJECT_PAYMENT' : 'UPDATE_ORDER_STATUS',
           entityType: 'order',
           entityId: order.orderId,
-          details: `${order.status} -> ${status}${finalNote ? ` (${finalNote})` : ''}`,
+          details: `${order.status} -> ${status}${utrReleased ? ' [UTR lock released]' : ''}${finalNote ? ` (${finalNote})` : ''}`,
           adminEmail: user.email || '',
           adminUid: user.uid,
         });
       }
 
-      showToast(`Order ${order.orderId} updated to ${status}.`, 'success');
+      showToast(
+        `Order ${order.orderId} updated to ${status}${utrReleased ? ' and UTR lock released.' : '.'}`,
+        'success'
+      );
       setSelectedOrder(null);
     } catch (err) {
       showToast(extractErrorMessage(err), 'error');
@@ -153,6 +171,41 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
       setUpdating(false);
     }
   };
+
+  const handleManualReleaseUtr = async (order: Order) => {
+    const utrKey = normalizeUtrKey(order.utrNumber);
+    if (utrKey.length < 6) return;
+    setUpdating(true);
+    try {
+      await deleteDoc(doc(db, 'utr_claims', utrKey));
+      if (user) {
+        await recordAdminLog({
+          action: 'RELEASE_UTR_LOCK',
+          entityType: 'order',
+          entityId: order.orderId,
+          details: `Released UTR lock ${utrKey}`,
+          adminEmail: user.email || '',
+          adminUid: user.uid,
+        });
+      }
+      showToast(`Released UTR lock for ${order.utrNumber}.`, 'success');
+    } catch (err) {
+      showToast(extractErrorMessage(err), 'error');
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  const formatOrderDate = (order: Order) => {
+    try {
+      return order.createdAt?.toDate?.()?.toLocaleString('en-IN') || '—';
+    } catch {
+      return '—';
+    }
+  };
+
+  const formatPaymentMode = (order: Order) =>
+    order.paymentMethod === 'UPI_INTENT' ? 'Direct UPI Intent' : 'Product UPI QR';
 
   const badgeClass = (status: OrderStatus) => {
     if (status === 'Delivered' || status === 'Payment Verified' || status === 'Order Confirmed') {
@@ -190,7 +243,7 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search Order ID, name, mobile, or UTR..."
+            placeholder="Search Order ID, Transaction ID, name, mobile, or UTR..."
             className="w-full h-10 pl-9 pr-3 border border-zinc-300 text-sm bg-white focus:border-zinc-900 focus:outline-none"
           />
         </div>
@@ -224,13 +277,16 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
                   <SafeImage src={order.productThumbnail} alt={order.productTitle} className="w-full h-full object-cover object-top" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-xs font-mono font-semibold text-zinc-900">{order.orderId}</p>
+                  <p className="text-xs font-mono font-semibold text-zinc-900">
+                    {order.orderId}
+                    {order.transactionId ? <span className="text-zinc-500 font-normal"> · TXN: {order.transactionId}</span> : null}
+                  </p>
                   <h3 className="text-sm font-semibold text-zinc-900 truncate mt-0.5">{order.productTitle}</h3>
                   <p className="text-xs text-zinc-600 mt-0.5">
                     {order.customerName} · {order.customerPhone} · {order.city}
                   </p>
                   <p className="text-xs text-zinc-500 mt-0.5 tabular-nums">
-                    Size: {order.selectedSize} · Qty: {order.quantity} · UTR: {order.utrNumber || 'Screenshot attached'}
+                    {formatPaymentMode(order)}{order.upiApp ? ` (${order.upiApp})` : ''} · UTR: {order.utrNumber || 'Screenshot attached'} · {formatOrderDate(order)}
                   </p>
                 </div>
               </div>
@@ -315,7 +371,12 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
                       Discount{selectedOrder.couponCode ? ` (${selectedOrder.couponCode})` : ''}: -{formatINR(selectedOrder.discountAmount || 0)}
                     </p>
                   )}
+                  <p className="text-zinc-700">Mode: <strong>{formatPaymentMode(selectedOrder)}</strong>{selectedOrder.upiApp ? ` (${selectedOrder.upiApp})` : ''}</p>
+                  {selectedOrder.transactionId && (
+                    <p className="font-mono text-zinc-700">Transaction ID: {selectedOrder.transactionId}</p>
+                  )}
                   <p className="font-mono">UTR: {selectedOrder.utrNumber || 'Not entered'}</p>
+                  <p className="text-zinc-500 tabular-nums">Date: {formatOrderDate(selectedOrder)}</p>
                   <p className="font-mono text-zinc-500">QR Product: {selectedOrder.qrProductId}</p>
                   <button
                     type="button"
@@ -402,6 +463,30 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
                     />
                   </div>
                 </div>
+
+                {normalizeUtrKey(selectedOrder.utrNumber).length >= 6 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-zinc-50 border border-zinc-200 px-3 py-2 text-xs">
+                    <label className="flex items-center gap-2 text-zinc-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={releaseUtrLock}
+                        onChange={(e) => setReleaseUtrLock(e.target.checked)}
+                        className="accent-rose-600"
+                      />
+                      Release duplicate-UTR lock when rejecting this payment
+                    </label>
+                    {selectedOrder.status === 'Payment Rejected' && (
+                      <button
+                        type="button"
+                        disabled={updating}
+                        onClick={() => void handleManualReleaseUtr(selectedOrder)}
+                        className="px-2.5 py-1 border border-zinc-300 bg-white hover:bg-zinc-100 font-semibold text-zinc-800 cursor-pointer"
+                      >
+                        Release UTR Now
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 <div className="flex flex-wrap gap-2 pt-2">
                   <button
