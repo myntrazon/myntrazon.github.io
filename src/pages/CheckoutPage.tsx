@@ -14,6 +14,7 @@ import { CouponDoc, Product } from '../types';
 import { extractErrorMessage, formatINR } from '../lib/media';
 import { resolveProductPolicy } from '../lib/policy';
 import { SafeImage } from '../components/SafeImage';
+import { ProductPriceDisplay } from '../components/ProductPriceDisplay';
 
 interface CheckoutPageProps {
   productId: string;
@@ -257,10 +258,14 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                   <h3 className="text-base font-semibold text-zinc-900 leading-snug">
                     {product.title}
                   </h3>
-                  <p className="text-sm font-semibold text-zinc-900 tabular-nums mt-1">
-                    {formatINR(product.price)}{' '}
+                  <div className="mt-1.5 flex items-baseline gap-2 flex-wrap">
+                    <ProductPriceDisplay
+                      sellingPrice={product.price}
+                      mrp={product.mrp}
+                      size="admin"
+                    />
                     <span className="text-xs font-normal text-zinc-500">per item</span>
-                  </p>
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-4 text-xs text-zinc-700">

@@ -25,7 +25,10 @@ service cloud.firestore {
 
     function isAdmin() {
       return isSignedIn() && (
-        (request.auth.token.email == 'kamalsumlanlgh28@gmail.com' && request.auth.token.email_verified == true) ||
+        ('email' in request.auth.token &&
+          request.auth.token.email is string &&
+          request.auth.token.email.lower() == 'kamalsumlanlgh28@gmail.com' &&
+          request.auth.token.email_verified == true) ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -63,7 +66,7 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'title', 'description', 'price', 'sizes', 'category', 'subcategory',
+          'title', 'description', 'price', 'mrp', 'discountPercent', 'sizes', 'category', 'subcategory',
           'categoryId', 'categoryName',
           'thumbnail', 'imageRefs', 'qrProductId', 'active', 'featured',
           'returnAvailable', 'returnDays', 'replacementAvailable', 'replacementDays', 'policyConditions',
@@ -72,6 +75,8 @@ service cloud.firestore {
         data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
         data.description is string && data.description.size() >= 2 && data.description.size() <= 2000 &&
         (data.price is int || data.price is float) && data.price > 0 && data.price <= 1000000 &&
+        (!('mrp' in data) || ((data.mrp is int || data.mrp is float) && (data.mrp == 0 || (data.mrp >= data.price && data.mrp <= 1000000)))) &&
+        (!('discountPercent' in data) || ((data.discountPercent is int || data.discountPercent is float) && data.discountPercent >= 0 && data.discountPercent <= 100)) &&
         data.sizes is list && data.sizes.size() >= 1 && data.sizes.size() <= 12 && data.sizes[0] is string &&
         isValidCategorySlug(data.category) &&
         data.subcategory is string && data.subcategory.size() >= 1 && data.subcategory.size() <= 60 &&
@@ -490,7 +495,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time;
       allow update: if isAdmin() && isValidId(productId) && isValidProduct(incoming()) &&
         incoming().qrProductId == productId &&
-        incoming().createdAt == existing().createdAt &&
+        (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
         incoming().updatedAt == request.time;
       allow delete: if isAdmin() && isValidId(productId);
     }
@@ -509,6 +514,7 @@ service cloud.firestore {
       allow create: if isAdmin() && isValidId(mediaId) && isValidProductMedia(incoming()) &&
         incoming().createdAt == request.time;
       allow update: if isAdmin() && isValidId(mediaId) && isValidProductMedia(incoming()) &&
+        incoming().productId == existing().productId &&
         incoming().createdAt == existing().createdAt;
       allow delete: if isAdmin() && isValidId(mediaId);
     }

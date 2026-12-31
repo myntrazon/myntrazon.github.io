@@ -30,10 +30,11 @@ import {
   compressImageFile,
   createProductId,
   extractErrorMessage,
-  formatINR,
 } from '../../lib/media';
+import { calculateProductPricing } from '../../lib/pricing';
 import { seedStarterCatalog } from '../../lib/seedData';
 import { SafeImage } from '../../components/SafeImage';
+import { ProductPriceDisplay } from '../../components/ProductPriceDisplay';
 
 const QUICK_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'Free Size', '38', '40', '42', 'UK 7', 'UK 8', 'UK 9', 'UK 10'];
 
@@ -60,7 +61,9 @@ export const AdminProductsTab: React.FC = () => {
   const [sizes, setSizes] = useState<string[]>([]);
   const [customSize, setCustomSize] = useState('');
   const [price, setPrice] = useState('');
+  const [mrp, setMrp] = useState('');
   const [qrImageData, setQrImageData] = useState('');
+  const [initialQrImageData, setInitialQrImageData] = useState('');
   const [hadExistingQr, setHadExistingQr] = useState(false);
   const [selectedCategoryId, setSelectedCategoryId] = useState('');
 
@@ -219,7 +222,9 @@ export const AdminProductsTab: React.FC = () => {
     setSizes(['S', 'M', 'L', 'XL']);
     setCustomSize('');
     setPrice('');
+    setMrp('');
     setQrImageData('');
+    setInitialQrImageData('');
     setHadExistingQr(false);
     setSelectedCategoryId('');
     setReturnAvailable(false);
@@ -240,6 +245,7 @@ export const AdminProductsTab: React.FC = () => {
     setSizes(prod.sizes);
     setCustomSize('');
     setPrice(String(prod.price));
+    setMrp(typeof prod.mrp === 'number' && prod.mrp > 0 ? String(prod.mrp) : '');
     setSelectedCategoryId(prod.categoryId || '');
     setReturnAvailable(Boolean(prod.returnAvailable));
     setReturnDays(String(typeof prod.returnDays === 'number' && prod.returnDays > 0 ? prod.returnDays : 7));
@@ -254,7 +260,7 @@ export const AdminProductsTab: React.FC = () => {
     const imgs: string[] = prod.thumbnail ? [prod.thumbnail] : [];
     try {
       const mediaSnap = await getDocs(
-        query(collection(db, 'product_media'), where('productId', '==', prod.id), limit(8))
+        query(collection(db, 'product_media'), where('productId', '==', prod.id), limit(20))
       );
       mediaSnap.docs
         .sort((a, b) => (a.data().sortOrder ?? 0) - (b.data().sortOrder ?? 0))
@@ -272,9 +278,11 @@ export const AdminProductsTab: React.FC = () => {
       const qrSnap = await getDoc(doc(db, 'product_qrs', prod.id));
       const existingData = qrSnap.exists() ? String(qrSnap.data().qrImageData || '') : '';
       setQrImageData(existingData);
+      setInitialQrImageData(existingData);
       setHadExistingQr(Boolean(existingData));
     } catch {
       setQrImageData('');
+      setInitialQrImageData('');
       setHadExistingQr(false);
     }
   };
@@ -348,6 +356,7 @@ export const AdminProductsTab: React.FC = () => {
     }
 
     const numPrice = Number(price);
+    const pricingCheck = calculateProductPricing(numPrice, mrp);
     if (photos.length === 0) {
       setFormError('Please upload at least 1 product photo.');
       return;
@@ -368,6 +377,14 @@ export const AdminProductsTab: React.FC = () => {
       setFormError('Please enter a valid selling price.');
       return;
     }
+    if (pricingCheck.isInvalid) {
+      setFormError('Selling Price cannot be greater than MRP / Compare at Price. Please adjust the prices.');
+      return;
+    }
+    if (pricingCheck.mrp !== null && pricingCheck.mrp > 1000000) {
+      setFormError('MRP must be ₹10,00,000 or less.');
+      return;
+    }
 
     submittingRef.current = true;
     setSaving(true);
@@ -378,31 +395,94 @@ export const AdminProductsTab: React.FC = () => {
       chosenCat.targetCategory === 'ALL' ? 'MEN' : chosenCat.targetCategory;
     const derivedSubcategory = (chosenCat.name || chosenCat.targetSubcategory || 'General').slice(0, 60);
 
+    if (primaryThumb.length > 350000) {
+      setFormError('Primary product photo is too large. Please replace it with a smaller image.');
+      return;
+    }
+    const oversizedExtra = extraPhotos.findIndex((url) => url.length > 450000);
+    if (oversizedExtra !== -1) {
+      setFormError(`Gallery photo #${oversizedExtra + 2} is too large. Please upload a smaller image.`);
+      return;
+    }
+    if (productQrEnabled && qrImageData && qrImageData.length > 450000) {
+      setFormError('Uploaded QR image is too large. Please upload a smaller QR image.');
+      return;
+    }
+
     try {
       const batch = writeBatch(db);
       const prodRef = doc(db, 'products', productId);
 
-      // Clean old extra media when updating
+      // Fetch authoritative existing product timestamp on edit so createdAt immutability rule always matches
+      let preservedCreatedAt: unknown = editing?.createdAt || serverTimestamp();
+      let preservedActive = editing ? editing.active : true;
+      let preservedFeatured = editing ? editing.featured : true;
       if (editing) {
-        const oldMedia = await getDocs(
-          query(collection(db, 'product_media'), where('productId', '==', productId), limit(10))
-        );
-        oldMedia.docs.forEach((d) => batch.delete(d.ref));
+        const freshSnap = await getDoc(prodRef);
+        if (freshSnap.exists()) {
+          const freshData = freshSnap.data();
+          if (freshData.createdAt) {
+            preservedCreatedAt = freshData.createdAt;
+          }
+          if (typeof freshData.active === 'boolean') preservedActive = freshData.active;
+          if (typeof freshData.featured === 'boolean') preservedFeatured = freshData.featured;
+        }
       }
 
-      const imageRefs: string[] = [primaryThumb.startsWith('data:') ? `media_primary` : primaryThumb];
+      // Diff extra gallery photos against existing /product_media docs.
+      // CRITICAL: Never delete and set the same document ID inside a single Firestore writeBatch.
+      const imageRefs: string[] = [primaryThumb.startsWith('data:') ? 'media_primary' : primaryThumb];
+      const existingMediaDocs = editing
+        ? (
+            await getDocs(
+              query(collection(db, 'product_media'), where('productId', '==', productId), limit(20))
+            )
+          ).docs
+        : [];
+      const consumedMediaIds = new Set<string>();
+      const writeStamp = Date.now().toString(36);
 
-      // Save extra uploaded photos in /product_media to keep /products doc lightweight
       extraPhotos.forEach((dataUrl, idx) => {
-        const mediaId = `${productId}_img_${idx + 1}`;
-        imageRefs.push(`media:${mediaId}`);
-        batch.set(doc(db, 'product_media', mediaId), {
-          productId,
-          dataUrl,
-          sortOrder: idx + 1,
-          uploadedBy: user.uid,
-          createdAt: serverTimestamp(),
-        });
+        const desiredSort = idx + 1;
+        const matchedDoc = existingMediaDocs.find(
+          (d) =>
+            !consumedMediaIds.has(d.id) &&
+            Boolean(d.data().createdAt) &&
+            String(d.data().dataUrl || '') === dataUrl
+        );
+
+        if (matchedDoc) {
+          consumedMediaIds.add(matchedDoc.id);
+          imageRefs.push(`media:${matchedDoc.id}`);
+          const docData = matchedDoc.data();
+          // Only update if sortOrder changed — preserves createdAt and avoids redundant writes
+          if (docData.sortOrder !== desiredSort && docData.createdAt) {
+            batch.update(matchedDoc.ref, {
+              productId,
+              dataUrl,
+              sortOrder: desiredSort,
+              uploadedBy: user.uid,
+              createdAt: docData.createdAt,
+            });
+          }
+        } else {
+          const newMediaId = `${productId}_m_${writeStamp}_${desiredSort}`;
+          imageRefs.push(`media:${newMediaId}`);
+          batch.set(doc(db, 'product_media', newMediaId), {
+            productId,
+            dataUrl,
+            sortOrder: desiredSort,
+            uploadedBy: user.uid,
+            createdAt: serverTimestamp(),
+          });
+        }
+      });
+
+      // Delete only obsolete/removed media docs (all IDs are guaranteed disjoint from newly created IDs)
+      existingMediaDocs.forEach((d) => {
+        if (!consumedMediaIds.has(d.id)) {
+          batch.delete(d.ref);
+        }
       });
 
       const normalizedReturnDays = returnAvailable
@@ -412,7 +492,7 @@ export const AdminProductsTab: React.FC = () => {
         ? Math.max(1, Math.min(90, Math.floor(Number(replacementDays) || 7)))
         : 0;
 
-      const productPayload = {
+      const productPayload: Record<string, unknown> = {
         title: title.trim().slice(0, 120),
         description: description.trim().slice(0, 2000),
         price: Math.round(numPrice),
@@ -421,32 +501,37 @@ export const AdminProductsTab: React.FC = () => {
         subcategory: derivedSubcategory,
         categoryId: chosenCat.id,
         categoryName: chosenCat.name.trim().slice(0, 60),
-        thumbnail: primaryThumb.slice(0, 350000),
+        thumbnail: primaryThumb,
         imageRefs: imageRefs.slice(0, 8),
         qrProductId: productId,
-        active: editing ? editing.active : true,
-        featured: editing ? editing.featured : true,
+        active: preservedActive,
+        featured: preservedFeatured,
         returnAvailable: Boolean(returnAvailable),
         returnDays: normalizedReturnDays,
         replacementAvailable: Boolean(replacementAvailable),
         replacementDays: normalizedReplacementDays,
         policyConditions: policyConditions.trim().slice(0, 400),
-        createdAt: editing?.createdAt || serverTimestamp(),
+        createdAt: preservedCreatedAt,
         updatedAt: serverTimestamp(),
       };
 
+      if (pricingCheck.mrp !== null && pricingCheck.mrp > 0) {
+        productPayload.mrp = pricingCheck.mrp;
+        productPayload.discountPercent = pricingCheck.discountPercent ?? 0;
+      }
+
       batch.set(prodRef, productPayload);
 
-      // Save, replace, or remove strictly isolated product QR document (optional)
+      // Save, replace, or remove strictly isolated product QR document (optional & only when changed)
       if (productQrEnabled) {
-        if (qrImageData) {
+        if (qrImageData && qrImageData !== initialQrImageData) {
           batch.set(doc(db, 'product_qrs', productId), {
             productId,
             qrImageData,
             updatedBy: user.uid,
             updatedAt: serverTimestamp(),
           });
-        } else if (editing && hadExistingQr) {
+        } else if (!qrImageData && editing && hadExistingQr) {
           batch.delete(doc(db, 'product_qrs', productId));
         }
       }
@@ -456,12 +541,21 @@ export const AdminProductsTab: React.FC = () => {
       await Promise.all([loadAllProducts(), refreshCatalog()]);
       showToast(
         editing
-          ? `Product updated in "${chosenCat.name}".`
+          ? 'Product Updated Successfully'
           : `Product published live in "${chosenCat.name}"!`,
         'success'
       );
     } catch (err) {
-      setFormError(extractErrorMessage(err));
+      const msg = extractErrorMessage(err);
+      console.error('Product save failed:', {
+        productId,
+        isEditing: Boolean(editing),
+        uid: user.uid,
+        email: user.email,
+        emailVerified: user.emailVerified,
+        error: err,
+      });
+      setFormError(msg);
     } finally {
       setSaving(false);
       submittingRef.current = false;
@@ -665,9 +759,12 @@ export const AdminProductsTab: React.FC = () => {
                   <h3 className="text-sm font-semibold text-zinc-900 line-clamp-2 mt-0.5">
                     {prod.title}
                   </h3>
-                  <p className="text-base font-semibold text-zinc-900 tabular-nums mt-1">
-                    {formatINR(prod.price)}
-                  </p>
+                  <ProductPriceDisplay
+                    sellingPrice={prod.price}
+                    mrp={prod.mrp}
+                    size="admin"
+                    className="mt-1.5"
+                  />
                   <p className="text-[11px] text-zinc-500 mt-1 truncate">
                     Sizes: {prod.sizes.join(', ')}
                   </p>
@@ -926,21 +1023,95 @@ export const AdminProductsTab: React.FC = () => {
                 )}
               </div>
 
-              {/* 5. Product Price */}
-              <div>
-                <label className="block text-xs font-semibold text-zinc-900 mb-1">
-                  5. Product Price (INR) *
-                </label>
-                <input
-                  type="number"
-                  required
-                  min={1}
-                  max={1000000}
-                  value={price}
-                  onChange={(e) => setPrice(e.target.value)}
-                  placeholder="e.g. 1499"
-                  className="w-full h-10 px-3 border border-zinc-300 text-sm tabular-nums focus:border-zinc-900 focus:outline-none"
-                />
+              {/* 5. Product Pricing (Selling Price + MRP with Automatic Discount Calculation) */}
+              <div className="border border-zinc-200 bg-zinc-50 p-4 space-y-3.5">
+                <div>
+                  <h4 className="text-xs font-semibold text-zinc-900">
+                    5. Product Pricing &amp; Automatic Discount
+                  </h4>
+                  <p className="text-[11px] text-zinc-500 mt-0.5">
+                    Enter Selling Price and optional MRP. Discount percentage is calculated automatically using ((MRP − Selling Price) / MRP) × 100.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label htmlFor="admin-selling-price" className="block text-xs font-semibold text-zinc-900 mb-1">
+                      Selling Price (₹) *
+                    </label>
+                    <input
+                      id="admin-selling-price"
+                      type="number"
+                      required
+                      min={1}
+                      max={1000000}
+                      value={price}
+                      onChange={(e) => setPrice(e.target.value)}
+                      placeholder="e.g. 5999"
+                      className="w-full h-10 px-3 bg-white border border-zinc-300 text-sm tabular-nums focus:border-zinc-900 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="admin-mrp-price" className="block text-xs font-semibold text-zinc-900 mb-1">
+                      MRP / Compare at Price (₹) <span className="font-normal text-zinc-500">(Optional)</span>
+                    </label>
+                    <input
+                      id="admin-mrp-price"
+                      type="number"
+                      min={1}
+                      max={1000000}
+                      value={mrp}
+                      onChange={(e) => setMrp(e.target.value)}
+                      placeholder="e.g. 7999"
+                      className="w-full h-10 px-3 bg-white border border-zinc-300 text-sm tabular-nums focus:border-zinc-900 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {(() => {
+                  const preview = calculateProductPricing(price, mrp);
+                  if (preview.isInvalid) {
+                    return (
+                      <div className="p-2.5 bg-rose-50 border border-rose-200 text-xs font-medium text-rose-700">
+                        {preview.error}
+                      </div>
+                    );
+                  }
+                  if (preview.sellingPrice > 0) {
+                    return (
+                      <div className="bg-white border border-zinc-200 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                          <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 mb-1">
+                            Customer Price Preview
+                          </p>
+                          <ProductPriceDisplay
+                            sellingPrice={preview.sellingPrice}
+                            mrp={preview.mrp}
+                            size="admin"
+                          />
+                        </div>
+                        <div className="text-xs text-zinc-600 sm:text-right">
+                          {preview.hasMrp ? (
+                            preview.discountPercent !== null && preview.discountPercent > 0 ? (
+                              <span className="font-semibold text-[#B11234] tabular-nums">
+                                Automatic Discount: {preview.discountPercent}% OFF
+                              </span>
+                            ) : (
+                              <span className="font-medium text-zinc-600 tabular-nums">
+                                Discount: 0% (MRP equals Selling Price)
+                              </span>
+                            )
+                          ) : (
+                            <span className="text-zinc-500">
+                              MRP blank — discount &amp; compare price hidden
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  }
+                  return null;
+                })()}
               </div>
 
               {/* Per-Product Return & Replacement Policy */}

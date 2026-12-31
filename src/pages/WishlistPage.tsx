@@ -1,8 +1,8 @@
 import React from 'react';
 import { Heart, ShoppingBag, Trash2 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
-import { formatINR } from '../lib/media';
 import { SafeImage } from '../components/SafeImage';
+import { ProductPriceDisplay } from '../components/ProductPriceDisplay';
 
 export const WishlistPage: React.FC = () => {
   const { user, wishlist, products, addToBag, toggleWishlist, navigate, openAuthModal } = useStore();
@@ -94,9 +94,12 @@ export const WishlistPage: React.FC = () => {
               <div className="p-3.5 flex flex-col flex-1">
                 <p className="text-[11px] text-zinc-500">{item.category}</p>
                 <h2 className="mt-1 text-sm font-semibold text-zinc-900 line-clamp-2">{item.title}</h2>
-                <p className="mt-1.5 text-sm font-semibold text-zinc-900 tabular-nums">
-                  {formatINR(liveProduct?.price ?? item.price)}
-                </p>
+                <ProductPriceDisplay
+                  sellingPrice={liveProduct?.price ?? item.price}
+                  mrp={liveProduct?.mrp}
+                  size="card"
+                  className="mt-2"
+                />
                 <button
                   type="button"
                   onClick={() => {

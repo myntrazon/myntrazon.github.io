@@ -12,6 +12,7 @@ import { Product } from '../types';
 import { formatINR } from '../lib/media';
 import { useStore } from '../context/StoreContext';
 import { SafeImage } from './SafeImage';
+import { ProductPriceDisplay } from './ProductPriceDisplay';
 
 interface ProductCardProps {
   product: Product;
@@ -177,17 +178,19 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
           </h3>
         </button>
 
-        <div className="mt-auto pt-1.5 flex items-center justify-between gap-1.5">
+        <div className="mt-auto pt-2 flex items-end justify-between gap-1.5">
           <button
             type="button"
             onClick={() => navigate({ page: 'product', productId: product.id })}
-            className="text-left cursor-pointer"
+            className="text-left cursor-pointer min-w-0"
           >
-            <span className="text-[13px] font-bold text-[#282C3F] tabular-nums">
-              {formatINR(product.price)}
-            </span>
+            <ProductPriceDisplay
+              sellingPrice={product.price}
+              mrp={product.mrp}
+              size="card"
+            />
             {isOutOfStock && (
-              <span className="ml-1.5 text-[10px] font-semibold text-[#FF3F6C] whitespace-nowrap">
+              <span className="mt-0.5 block text-[10px] font-semibold text-[#FF3F6C] whitespace-nowrap">
                 Sold Out
               </span>
             )}

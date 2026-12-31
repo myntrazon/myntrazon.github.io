@@ -8,6 +8,8 @@
         "title": { "type": "string", "minLength": 2, "maxLength": 120 },
         "description": { "type": "string", "minLength": 2, "maxLength": 2000 },
         "price": { "type": "number" },
+        "mrp": { "type": "number" },
+        "discountPercent": { "type": "number" },
         "sizes": { "type": "array" },
         "category": { "type": "string", "enum": ["MEN", "WOMEN", "KIDS", "HOME", "BEAUTY", "GENZ"] },
         "subcategory": { "type": "string", "minLength": 1, "maxLength": 60 },

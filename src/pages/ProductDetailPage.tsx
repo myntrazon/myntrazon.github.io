@@ -31,6 +31,7 @@ import { compressImageFile, extractErrorMessage, formatINR } from '../lib/media'
 import { resolveProductPolicy } from '../lib/policy';
 import { ProductImageGallery } from '../components/ProductImageGallery';
 import { ProductCard } from '../components/ProductCard';
+import { ProductPriceDisplay } from '../components/ProductPriceDisplay';
 
 interface ProductDetailPageProps {
   productId: string;
@@ -391,11 +392,13 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId 
                 <span className="text-zinc-500 tabular-nums">{reviews.length} verified reviews</span>
               </div>
             )}
-            <div className="mt-3 flex items-baseline gap-3">
-              <span className="text-2xl font-semibold text-zinc-900 tabular-nums">
-                {formatINR(product.price)}
-              </span>
-              <span className={`text-xs font-semibold ${outOfStock ? 'text-rose-600' : 'text-emerald-700'}`}>
+            <div className="mt-4 flex flex-wrap items-start justify-between gap-3">
+              <ProductPriceDisplay
+                sellingPrice={product.price}
+                mrp={product.mrp}
+                size="detail"
+              />
+              <span className={`mt-1.5 text-xs font-semibold ${outOfStock ? 'text-rose-600' : 'text-emerald-700'}`}>
                 {outOfStock
                   ? 'OUT OF STOCK'
                   : selectedStock !== null

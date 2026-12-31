@@ -146,6 +146,8 @@ export interface Product {
   title: string;
   description: string;
   price: number;
+  mrp?: number;
+  discountPercent?: number;
   sizes: string[];
   category: CategorySlug;
   subcategory: string;
