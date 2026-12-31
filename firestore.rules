@@ -677,7 +677,14 @@ service cloud.firestore {
         incoming().qrProductId == incoming().productId &&
         incoming().status == 'Payment Verification Pending' &&
         incoming().adminNote == '' &&
-        (incoming().utrNumber.size() >= 6 || incoming().hasScreenshot == true) &&
+        (
+          (incoming().paymentMethod == 'UPI_INTENT' &&
+            'transactionId' in incoming() &&
+            incoming().transactionId is string &&
+            incoming().transactionId.size() >= 6) ||
+          incoming().utrNumber.size() >= 6 ||
+          incoming().hasScreenshot == true
+        ) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         exists(/databases/$(database)/documents/products/$(incoming().productId));

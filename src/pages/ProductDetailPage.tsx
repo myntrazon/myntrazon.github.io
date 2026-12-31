@@ -3,10 +3,10 @@ import {
   ArrowLeft,
   Heart,
   MapPin,
-  QrCode,
   Share2,
   ShieldCheck,
   ShoppingBag,
+  Smartphone,
   Star,
   Truck,
   Upload,
@@ -500,7 +500,6 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId 
               onClick={handleBuyNow}
               className="w-full h-12 bg-rose-600 hover:bg-rose-700 disabled:bg-zinc-300 disabled:text-zinc-600 disabled:cursor-not-allowed text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
-              <QrCode className="w-4 h-4" />
               {outOfStock ? 'OUT OF STOCK' : 'Buy Now'}
             </button>
 
@@ -568,9 +567,9 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId 
           {/* Payment Guarantee */}
           <div className="bg-zinc-50 border border-zinc-200 p-4 space-y-2 text-xs text-zinc-700">
             <div className="flex items-start gap-2.5">
-              <QrCode className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <Smartphone className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
               <p>
-                <strong className="text-zinc-900">Dedicated Product QR:</strong> Exclusive UPI QR fetched directly for this product.
+                <strong className="text-zinc-900">Direct UPI Payment:</strong> Pay securely through your mobile UPI app with the exact amount pre-filled at checkout.
               </p>
             </div>
             <div className="flex items-start gap-2.5">

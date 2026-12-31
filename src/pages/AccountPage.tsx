@@ -355,7 +355,7 @@ export const AccountPage: React.FC = () => {
                       <span>·</span>
                       <span>{order.createdAt?.toDate ? order.createdAt.toDate().toLocaleDateString('en-IN') : 'Recent'}</span>
                       <span>·</span>
-                      <span>Online UPI QR</span>
+                      <span>{order.paymentMethod === 'UPI_INTENT' ? 'Direct UPI' : 'Online UPI'}</span>
                     </div>
                     <span className={`text-xs font-semibold ${statusTone(order.status)}`}>
                       {order.status}

@@ -1,5 +1,5 @@
 import React from 'react';
-import { QrCode, ShoppingBag, Trash2 } from 'lucide-react';
+import { ShoppingBag, Trash2 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { formatINR } from '../lib/media';
 import { SafeImage } from '../components/SafeImage';
@@ -15,7 +15,7 @@ export const BagPage: React.FC = () => {
         <ShoppingBag className="w-10 h-10 text-zinc-300 mx-auto mb-4" />
         <h1 className="font-display text-2xl font-semibold text-zinc-900">Your Shopping Bag</h1>
         <p className="mt-2 text-sm text-zinc-600">
-          Sign in to view your saved items and check out using each product&apos;s dedicated UPI QR code.
+          Sign in to view your saved items and check out using Direct UPI Payment.
         </p>
         <button
           type="button"
@@ -55,7 +55,7 @@ export const BagPage: React.FC = () => {
             Shopping Bag
           </h1>
           <p className="mt-1 text-sm text-zinc-600">
-            Each product has its own unique UPI payment QR code. Check out each item individually below so the correct QR code is displayed.
+            Check out each item below using Direct UPI Payment with the exact payable amount pre-filled.
           </p>
         </div>
         <span className="text-sm font-semibold text-zinc-900 tabular-nums">
@@ -139,7 +139,6 @@ export const BagPage: React.FC = () => {
                       }
                       className="inline-flex items-center gap-1.5 px-4 h-9 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
                     >
-                      <QrCode className="w-3.5 h-3.5" />
                       Buy Now
                     </button>
                   </div>
@@ -165,7 +164,7 @@ export const BagPage: React.FC = () => {
             </div>
             <div className="flex justify-between text-zinc-600">
               <span>Payment Mode</span>
-              <span className="font-medium text-zinc-900">Online UPI QR Only</span>
+              <span className="font-medium text-zinc-900">Direct UPI Only</span>
             </div>
           </div>
           <div className="flex justify-between text-base font-semibold text-zinc-900">
@@ -173,7 +172,7 @@ export const BagPage: React.FC = () => {
             <span className="tabular-nums">{formatINR(totalAmount)}</span>
           </div>
           <p className="text-xs text-zinc-600 leading-relaxed pt-1">
-            To ensure every payment goes through its exact product-specific QR code, please click <strong>Buy Now</strong> next to each item above. Cash On Delivery is not available.
+            Click <strong>Buy Now</strong> next to any item above to proceed to Direct UPI Payment checkout. Cash On Delivery is not available.
           </p>
         </aside>
       </div>

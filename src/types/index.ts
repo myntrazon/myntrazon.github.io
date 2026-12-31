@@ -113,7 +113,7 @@ export interface CategoryTileDoc {
 }
 
 export const DEFAULT_PROMO_STRIP_MESSAGES: string[] = [
-  'Special Shopping Offers — Verified Online UPI QR Payments Only',
+  'Special Shopping Offers — Verified Direct UPI Payments Only',
   'New Collection Arrivals Across Ethnic, Casual & Streetwear',
   'Exclusive Online Deals · Free Shipping on Eligible Orders',
 ];

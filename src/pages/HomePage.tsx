@@ -19,7 +19,7 @@ const DEFAULT_SLIDES: SlideItem[] = [
   {
     id: 'default-sale',
     title: 'Big Fashion Edit',
-    subtitle: 'UP TO 50-80% OFF · Verified Online UPI QR Payments Only',
+    subtitle: 'UP TO 50-80% OFF · Verified Direct UPI Payments Only',
     ctaLabel: 'SHOP NOW',
     targetCategory: 'ALL',
     imageUrl: '/src/assets/images/hero_fashion_sale_1798550616742.jpg',
@@ -375,7 +375,7 @@ export const HomePage: React.FC = () => {
       {/* 4. Mid-Page Promotional Strip */}
       <div className="bg-[#FF3F6C] text-white py-2.5 px-3 text-center">
         <p className="text-[10px] sm:text-[12px] font-bold uppercase tracking-[0.12em]">
-          {promoMessages[2] || promoMessages[0]} · No Cash On Delivery · Verified Online UPI QR Only
+          {promoMessages[2] || promoMessages[0]} · No Cash On Delivery · Verified Direct UPI Only
         </p>
       </div>
 

@@ -98,12 +98,12 @@ export const PolicyPage: React.FC<PolicyPageProps> = ({ slug }) => {
       body: (
         <div className="space-y-5 text-sm text-zinc-700 leading-relaxed">
           <div>
-            <h2 className="font-semibold text-zinc-900">Why does every product have its own QR code?</h2>
-            <p className="mt-1">Myntrazon links a dedicated UPI payment QR code directly to each product record. When you check out an item, only that item&apos;s QR code is displayed.</p>
+            <h2 className="font-semibold text-zinc-900">How does Direct UPI Payment work?</h2>
+            <p className="mt-1">On the checkout page, click <strong>Pay Now</strong> to open your mobile UPI app with the merchant UPI ID, exact payable amount (including shipping charges), and transaction reference pre-filled.</p>
           </div>
           <div>
             <h2 className="font-semibold text-zinc-900">Is Cash On Delivery (COD) available?</h2>
-            <p className="mt-1">No. Myntrazon accepts online UPI QR payments only. Cash On Delivery is not available on any product.</p>
+            <p className="mt-1">No. Myntrazon accepts Direct UPI online payments only. Cash On Delivery is not available on any product.</p>
           </div>
           <div>
             <h2 className="font-semibold text-zinc-900">When will my order be marked as paid?</h2>

@@ -120,7 +120,7 @@ export const Footer: React.FC = () => {
               Experience Myntrazon
             </h3>
             <p className="text-[12px] leading-relaxed text-[#696B79]">
-              Shop curated Indian fashion, ethnic craft, footwear, beauty, and home essentials directly in your browser with verified online UPI QR checkout.
+              Shop curated Indian fashion, ethnic craft, footwear, beauty, and home essentials directly in your browser with verified Direct UPI checkout.
             </p>
             <div className="space-y-1.5">
               <p className="text-[11px] font-bold uppercase tracking-wide text-[#282C3F]">
@@ -163,7 +163,7 @@ export const Footer: React.FC = () => {
             <div className="flex items-start gap-3">
               <ShieldCheck className="w-9 h-9 text-[#535766] shrink-0 stroke-[1.5]" />
               <p className="text-[13px] text-[#696B79] leading-snug">
-                <strong className="text-[#282C3F] font-bold">100% VERIFIED</strong> online UPI QR payments only. Every order is manually reviewed before dispatch.
+                <strong className="text-[#282C3F] font-bold">100% VERIFIED</strong> Direct UPI payments only. Every order is reviewed before dispatch.
               </p>
             </div>
             {returnDays > 0 && (
@@ -223,7 +223,7 @@ export const Footer: React.FC = () => {
             </button>
           </p>
           <p>© 2026 Myntrazon. All rights reserved.</p>
-          <p className="text-[11px] text-[#94969F]">Online UPI QR Payment Only</p>
+          <p className="text-[11px] text-[#94969F]">Direct UPI Payment Only</p>
         </div>
 
         {storeSettings.registeredBusinessInfo && storeSettings.registeredBusinessInfo.trim().length > 0 && (

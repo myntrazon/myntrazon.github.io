@@ -51,7 +51,7 @@ export function downloadOrderInvoicePdf(order: Order, settings: StoreSettings): 
   doc.setFont('helvetica', 'normal');
   doc.text(`Order ID: ${order.orderId}`, 130, 54);
   doc.text(`Date: ${invDate}`, 130, 60);
-  doc.text(`Payment Mode: Online UPI QR`, 130, 66);
+  doc.text(`Payment Mode: ${order.paymentMethod === 'UPI_INTENT' ? 'Direct UPI' : 'Online UPI'}`, 130, 66);
   doc.text(`Status: ${order.status}`, 130, 72);
   if (order.utrNumber) {
     doc.text(`UTR Ref: ${order.utrNumber}`, 130, 78);
