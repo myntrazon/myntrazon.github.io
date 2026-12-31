@@ -6,10 +6,12 @@ interface SafeImageProps {
   alt: string;
   className?: string;
   loading?: 'lazy' | 'eager';
+  decoding?: 'async' | 'sync' | 'auto';
+  draggable?: boolean;
   fallbackLabel?: string;
 }
 
-function resolveAssetUrl(src?: string | null): string {
+export function resolveAssetUrl(src?: string | null): string {
   if (!src) return '';
   if (src.startsWith('/src/assets/')) {
     const base = import.meta.env.BASE_URL || './';
@@ -24,6 +26,8 @@ export const SafeImage: React.FC<SafeImageProps> = ({
   alt,
   className = '',
   loading = 'lazy',
+  decoding = 'async',
+  draggable,
   fallbackLabel,
 }) => {
   const [failed, setFailed] = useState(false);
@@ -55,6 +59,8 @@ export const SafeImage: React.FC<SafeImageProps> = ({
       src={resolvedSrc}
       alt={alt}
       loading={loading}
+      decoding={decoding}
+      draggable={draggable}
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
       className={className}

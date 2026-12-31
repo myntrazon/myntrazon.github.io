@@ -12,8 +12,6 @@ import {
   Star,
   Truck,
   Upload,
-  X,
-  ZoomIn,
 } from 'lucide-react';
 import {
   addDoc,
@@ -31,7 +29,7 @@ import { useStore } from '../context/StoreContext';
 import { Order, Product, ProductMedia, ReviewDoc, ServiceablePincodeDoc } from '../types';
 import { compressImageFile, extractErrorMessage, formatINR } from '../lib/media';
 import { resolveProductPolicy } from '../lib/policy';
-import { SafeImage } from '../components/SafeImage';
+import { ProductImageGallery } from '../components/ProductImageGallery';
 import { ProductCard } from '../components/ProductCard';
 
 interface ProductDetailPageProps {
@@ -55,9 +53,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId 
 
   const cached = products.find((p) => p.id === productId) || null;
   const [product, setProduct] = useState<Product | null>(cached);
-  const [gallery, setGallery] = useState<string[]>(cached ? [cached.thumbnail] : []);
-  const [activeImage, setActiveImage] = useState(0);
-  const [zoomOpen, setZoomOpen] = useState(false);
+  const [gallery, setGallery] = useState<string[]>(cached?.thumbnail ? [cached.thumbnail] : []);
   const [selectedSize, setSelectedSize] = useState(cached?.sizes?.[0] || '');
   const [quantity, setQuantity] = useState(1);
   const [loading, setLoading] = useState(!cached);
@@ -81,6 +77,11 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId 
 
   useEffect(() => {
     let active = true;
+    const initialThumb = cached?.thumbnail ? [cached.thumbnail] : [];
+    setProduct(cached);
+    setGallery(initialThumb);
+    setLoading(!cached);
+
     const load = async () => {
       try {
         let p = cached;
@@ -94,20 +95,29 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId 
         setProduct(p);
         if (p) {
           setSelectedSize((prev) => (prev && p!.sizes.includes(prev) ? prev : p!.sizes[0] || 'Free Size'));
-          const imgs: string[] = p.thumbnail ? [p.thumbnail] : [];
+          const imgs: string[] = [];
+          const pushUnique = (url?: string | null) => {
+            if (!url || typeof url !== 'string') return;
+            const trimmed = url.trim();
+            if (!trimmed || trimmed === 'media_primary' || trimmed.startsWith('media:')) return;
+            if (!imgs.includes(trimmed)) imgs.push(trimmed);
+          };
+
+          pushUnique(p.thumbnail);
+          if (Array.isArray(p.imageRefs)) {
+            p.imageRefs.forEach((ref) => pushUnique(ref));
+          }
 
           const [mediaSnap, revSnap] = await Promise.all([
-            getDocs(query(collection(db, 'product_media'), where('productId', '==', p.id), limit(8))).catch(() => null),
+            getDocs(query(collection(db, 'product_media'), where('productId', '==', p.id), limit(20))).catch(() => null),
             getDocs(query(collection(db, 'reviews'), where('productId', '==', p.id), where('hidden', '==', false), limit(40))).catch(() => null),
           ]);
 
           if (mediaSnap) {
             mediaSnap.docs
               .map((d) => ({ id: d.id, ...(d.data() as Omit<ProductMedia, 'id'>) }))
-              .sort((a, b) => a.sortOrder - b.sortOrder)
-              .forEach((m) => {
-                if (!imgs.includes(m.dataUrl)) imgs.push(m.dataUrl);
-              });
+              .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+              .forEach((m) => pushUnique(m.dataUrl));
           }
 
           if (active) setGallery(imgs);
@@ -353,50 +363,13 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId 
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
-        {/* Left: Product Gallery with Zoom */}
-        <div className="lg:col-span-7 space-y-4">
-          <div className="relative aspect-[3/4] w-full overflow-hidden bg-zinc-100 border border-zinc-200 group">
-            <button
-              type="button"
-              onClick={() => setZoomOpen(true)}
-              className="w-full h-full block cursor-zoom-in"
-              aria-label="Zoom product image"
-            >
-              <SafeImage
-                src={gallery[activeImage] || product.thumbnail}
-                alt={product.title}
-                loading="eager"
-                className="w-full h-full object-cover object-top"
-                fallbackLabel={product.title}
-              />
-            </button>
-            <button
-              type="button"
-              onClick={() => setZoomOpen(true)}
-              aria-label="Zoom image"
-              className="absolute bottom-3 right-3 px-3 py-1.5 bg-white/95 border border-zinc-200 text-xs font-medium text-zinc-800 inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <ZoomIn className="w-3.5 h-3.5" />
-              Zoom
-            </button>
-          </div>
-
-          {gallery.length > 1 && (
-            <div className="grid grid-cols-4 sm:grid-cols-5 gap-3">
-              {gallery.map((img, idx) => (
-                <button
-                  key={`${img.slice(0, 24)}-${idx}`}
-                  type="button"
-                  onClick={() => setActiveImage(idx)}
-                  className={`aspect-[3/4] overflow-hidden border transition-colors cursor-pointer ${
-                    idx === activeImage ? 'border-zinc-900' : 'border-zinc-200 hover:border-zinc-400'
-                  }`}
-                >
-                  <SafeImage src={img} alt={`${product.title} view ${idx + 1}`} className="w-full h-full object-cover object-top" />
-                </button>
-              ))}
-            </div>
-          )}
+        {/* Left: Upgraded Swipeable Product Gallery with Full Screen Viewer */}
+        <div className="lg:col-span-7">
+          <ProductImageGallery
+            productId={product.id}
+            title={product.title}
+            images={gallery.length > 0 ? gallery : product.thumbnail ? [product.thumbnail] : []}
+          />
         </div>
 
         {/* Right: Contiguous Purchase Module */}
@@ -777,29 +750,6 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId 
             ))}
           </div>
         </section>
-      )}
-
-      {/* Full-Screen Zoom Lightbox */}
-      {zoomOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4"
-          onClick={() => setZoomOpen(false)}
-        >
-          <button
-            type="button"
-            onClick={() => setZoomOpen(false)}
-            aria-label="Close zoom preview"
-            className="absolute top-5 right-5 w-10 h-10 bg-white text-zinc-900 flex items-center justify-center cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-          <img
-            src={gallery[activeImage] || product.thumbnail}
-            alt={product.title}
-            className="max-w-full max-h-[90vh] object-contain"
-            onClick={(e) => e.stopPropagation()}
-          />
-        </div>
       )}
     </div>
   );
