@@ -1,13 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ChevronDown,
-  ChevronUp,
   Download,
+  Eye,
   LogOut,
   MapPin,
   Package,
+  RefreshCw,
   RotateCcw,
   Trash2,
+  Truck,
   Upload,
   User,
   X,
@@ -27,25 +28,28 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { useStore } from '../context/StoreContext';
-import { Address, Order, RETURN_REASONS, ReturnReason, ReturnRequestDoc } from '../types';
+import { Address, Order, Product, RETURN_REASONS, ReturnReason, ReturnRequestDoc } from '../types';
 import { compressImageFile, extractErrorMessage, formatINR } from '../lib/media';
 import { downloadOrderInvoicePdf } from '../lib/invoice';
+import { evaluatePolicyWindow, resolveOrderPolicy } from '../lib/policy';
 import { SafeImage } from '../components/SafeImage';
 import { OrderTimeline } from './TrackOrderPage';
 
 export const AccountPage: React.FC = () => {
-  const { user, authReady, route, storeSettings, logout, openAuthModal, navigate, showToast } = useStore();
+  const { user, authReady, products, route, storeSettings, logout, openAuthModal, navigate, showToast } = useStore();
   const initialTab = route.page === 'account' ? route.tab || 'orders' : 'orders';
   const [tab, setTab] = useState<'orders' | 'returns' | 'addresses' | 'profile'>(initialTab);
 
   const [orders, setOrders] = useState<Order[]>([]);
   const [ordersLoading, setOrdersLoading] = useState(true);
-  const [expandedOrderId, setExpandedOrderId] = useState<string>('');
+  const [expandedDetailsOrderId, setExpandedDetailsOrderId] = useState<string>('');
+  const [expandedTrackOrderId, setExpandedTrackOrderId] = useState<string>('');
   const [returns, setReturns] = useState<ReturnRequestDoc[]>([]);
   const [addresses, setAddresses] = useState<Address[]>([]);
 
-  // Return request modal
-  const [returnOrder, setReturnOrder] = useState<Order | null>(null);
+  // Return / Replacement request modal
+  const [requestOrder, setRequestOrder] = useState<Order | null>(null);
+  const [requestType, setRequestType] = useState<'return' | 'replacement'>('return');
   const [retReason, setRetReason] = useState<ReturnReason>('Size Issue');
   const [retDesc, setRetDesc] = useState('');
   const [retPhotos, setRetPhotos] = useState<string[]>([]);
@@ -65,6 +69,23 @@ export const AccountPage: React.FC = () => {
   // Profile edit
   const [displayName, setDisplayName] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
+
+  const productsById = useMemo(() => {
+    const map: Record<string, Product> = {};
+    products.forEach((p) => {
+      map[p.id] = p;
+    });
+    return map;
+  }, [products]);
+
+  const requestsByOrderAndType = useMemo(() => {
+    const map: Record<string, ReturnRequestDoc> = {};
+    returns.forEach((r) => {
+      const kind = r.requestType === 'replacement' ? 'replacement' : 'return';
+      map[`${r.orderId}::${kind}`] = r;
+    });
+    return map;
+  }, [returns]);
 
   useEffect(() => {
     if (route.page === 'account' && route.tab) setTab(route.tab);
@@ -97,7 +118,7 @@ export const AccountPage: React.FC = () => {
     );
 
     const unsubReturns = onSnapshot(
-      query(collection(db, 'return_requests'), where('userId', '==', user.uid), limit(30)),
+      query(collection(db, 'return_requests'), where('userId', '==', user.uid), limit(40)),
       (snap) => {
         setReturns(
           snap.docs
@@ -131,7 +152,7 @@ export const AccountPage: React.FC = () => {
         <User className="w-10 h-10 text-zinc-300 mx-auto mb-4" />
         <h1 className="font-display text-2xl font-semibold text-zinc-900">Your Account</h1>
         <p className="mt-2 text-sm text-zinc-600">
-          Sign in to track orders, download invoices, request returns, and manage saved addresses.
+          Sign in to track orders, download invoices, request returns or replacements, and manage saved addresses.
         </p>
         <button
           type="button"
@@ -157,6 +178,14 @@ export const AccountPage: React.FC = () => {
     }
   };
 
+  const openPolicyRequestModal = (order: Order, type: 'return' | 'replacement') => {
+    setRequestOrder(order);
+    setRequestType(type);
+    setRetReason(type === 'replacement' ? 'Size Issue' : 'Wrong Product Received');
+    setRetDesc('');
+    setRetPhotos([]);
+  };
+
   const handleReturnPhotos = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []).slice(0, Math.max(0, 3 - retPhotos.length));
     if (!files.length) return;
@@ -170,25 +199,28 @@ export const AccountPage: React.FC = () => {
     }
   };
 
-  const submitReturnRequest = async (e: React.FormEvent) => {
+  const submitPolicyRequest = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!returnOrder || !user) return;
+    if (!requestOrder || !user) return;
     if (retDesc.trim().length < 5) {
       showToast('Please describe the issue briefly.', 'error');
       return;
     }
+
+    const prefix = requestType === 'replacement' ? 'REP' : 'RET';
+    const requestId = `${prefix}-${requestOrder.orderId.replace(/^MZN-/, '')}`;
     setRetSubmitting(true);
-    const requestId = `RET-${returnOrder.orderId.replace(/^MZN-/, '')}`;
     try {
       await setDoc(doc(db, 'return_requests', requestId), {
         requestId,
-        orderId: returnOrder.orderId,
-        productId: returnOrder.productId,
-        productTitle: returnOrder.productTitle,
+        orderId: requestOrder.orderId,
+        productId: requestOrder.productId,
+        productTitle: requestOrder.productTitle,
         userId: user.uid,
-        customerName: returnOrder.customerName,
-        customerEmail: returnOrder.customerEmail,
-        refundAmount: returnOrder.totalAmount,
+        customerName: requestOrder.customerName,
+        customerEmail: requestOrder.customerEmail,
+        refundAmount: requestOrder.totalAmount,
+        requestType,
         reason: retReason,
         description: retDesc.trim().slice(0, 1500),
         photos: retPhotos.slice(0, 3),
@@ -198,15 +230,22 @@ export const AccountPage: React.FC = () => {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      await updateDoc(doc(db, 'orders', returnOrder.orderId), {
-        status: 'Return Requested',
-        updatedAt: serverTimestamp(),
-      });
-      setReturnOrder(null);
+      if (requestOrder.status === 'Delivered') {
+        await updateDoc(doc(db, 'orders', requestOrder.orderId), {
+          status: 'Return Requested',
+          updatedAt: serverTimestamp(),
+        });
+      }
+      setRequestOrder(null);
       setRetDesc('');
       setRetPhotos([]);
       setTab('returns');
-      showToast('Return request submitted for review.', 'success');
+      showToast(
+        requestType === 'replacement'
+          ? 'Replacement request submitted for review.'
+          : 'Return request submitted for review.',
+        'success'
+      );
     } catch (err) {
       showToast(extractErrorMessage(err), 'error');
     } finally {
@@ -306,8 +345,8 @@ export const AccountPage: React.FC = () => {
       {/* Tabs */}
       <div className="flex gap-6 border-b border-zinc-200 mt-6 mb-8 overflow-x-auto">
         {[
-          { id: 'orders', label: `Orders (${orders.length})`, icon: Package },
-          { id: 'returns', label: `Returns (${returns.length})`, icon: RotateCcw },
+          { id: 'orders', label: `My Orders (${orders.length})`, icon: Package },
+          { id: 'returns', label: `Returns & Replacements (${returns.length})`, icon: RotateCcw },
           { id: 'addresses', label: `Addresses (${addresses.length})`, icon: MapPin },
           { id: 'profile', label: 'Profile', icon: User },
         ].map((item) => (
@@ -345,8 +384,27 @@ export const AccountPage: React.FC = () => {
             </div>
           ) : (
             orders.map((order) => {
-              const expanded = expandedOrderId === order.orderId;
+              const showDetails = expandedDetailsOrderId === order.orderId;
+              const showTrack = expandedTrackOrderId === order.orderId;
               const invoiceReady = !['Payment Verification Pending', 'Payment Rejected', 'Cancelled'].includes(order.status);
+
+              const policy = resolveOrderPolicy(order, productsById[order.productId]);
+              const existingReturn = requestsByOrderAndType[`${order.orderId}::return`];
+              const existingReplacement = requestsByOrderAndType[`${order.orderId}::replacement`];
+
+              const returnWindow = evaluatePolicyWindow(order, policy.returnAvailable, policy.returnDays, 'return');
+              const replaceWindow = evaluatePolicyWindow(order, policy.replacementAvailable, policy.replacementDays, 'replacement');
+
+              const canReturn = returnWindow.eligible && !existingReturn;
+              const canReplace = replaceWindow.eligible && !existingReplacement;
+
+              const returnHint = existingReturn
+                ? `Return: ${existingReturn.returnStatus}`
+                : returnWindow.reason;
+              const replaceHint = existingReplacement
+                ? `Replacement: ${existingReplacement.returnStatus}`
+                : replaceWindow.reason;
+
               return (
                 <div key={order.orderId} className="border border-zinc-200 bg-white p-5 space-y-4">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-zinc-100">
@@ -366,14 +424,16 @@ export const AccountPage: React.FC = () => {
                     <div className="w-20 aspect-[3/4] bg-zinc-100 shrink-0 overflow-hidden">
                       <SafeImage src={order.productThumbnail} alt={order.productTitle} className="w-full h-full object-cover object-top" />
                     </div>
-                    <div className="flex-1 min-w-0 space-y-1">
+                    <div className="flex-1 min-w-0 space-y-1.5">
                       <h3 className="text-sm font-semibold text-zinc-900">{order.productTitle}</h3>
                       <p className="text-xs text-zinc-600 tabular-nums">
                         Size: {order.selectedSize} · Qty: {order.quantity} · Total:{' '}
                         <strong className="text-zinc-900">{formatINR(order.totalAmount)}</strong>
                       </p>
-                      {order.utrNumber && (
-                        <p className="text-xs text-zinc-500 font-mono">UTR: {order.utrNumber}</p>
+                      {order.verifiedPaymentId && (
+                        <p className="text-xs text-emerald-700 font-mono">
+                          Payment ID: {order.verifiedPaymentId}
+                        </p>
                       )}
                       {order.adminNote && (
                         <p className="text-xs bg-zinc-50 border border-zinc-200 p-2 text-zinc-700 mt-1">
@@ -381,15 +441,62 @@ export const AccountPage: React.FC = () => {
                         </p>
                       )}
 
-                      <div className="pt-3 flex flex-wrap items-center gap-2">
+                      {/* 4 Required Order Actions under EVERY order */}
+                      <div className="pt-2.5 flex flex-wrap items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => setExpandedOrderId(expanded ? '' : order.orderId)}
-                          className="inline-flex items-center gap-1 px-3 h-8 border border-zinc-300 text-xs font-semibold text-zinc-800 hover:bg-zinc-50 cursor-pointer"
+                          onClick={() => {
+                            setExpandedDetailsOrderId(showDetails ? '' : order.orderId);
+                            if (!showDetails) setExpandedTrackOrderId('');
+                          }}
+                          className={`inline-flex items-center gap-1.5 px-3 h-8 border text-xs font-semibold transition-colors cursor-pointer ${
+                            showDetails
+                              ? 'border-zinc-900 bg-zinc-900 text-white'
+                              : 'border-zinc-300 text-zinc-800 hover:bg-zinc-50'
+                          }`}
                         >
-                          {expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                          Track Timeline
+                          <Eye className="w-3.5 h-3.5" />
+                          View Order Details
                         </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setExpandedTrackOrderId(showTrack ? '' : order.orderId);
+                            if (!showTrack) setExpandedDetailsOrderId('');
+                          }}
+                          className={`inline-flex items-center gap-1.5 px-3 h-8 border text-xs font-semibold transition-colors cursor-pointer ${
+                            showTrack
+                              ? 'border-zinc-900 bg-zinc-900 text-white'
+                              : 'border-zinc-300 text-zinc-800 hover:bg-zinc-50'
+                          }`}
+                        >
+                          <Truck className="w-3.5 h-3.5" />
+                          Track Order
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={!canReturn}
+                          title={returnHint}
+                          onClick={() => openPolicyRequestModal(order, 'return')}
+                          className="inline-flex items-center gap-1.5 px-3 h-8 border border-rose-300 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:border-zinc-200 disabled:bg-zinc-50 disabled:text-zinc-400 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          Return Product
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={!canReplace}
+                          title={replaceHint}
+                          onClick={() => openPolicyRequestModal(order, 'replacement')}
+                          className="inline-flex items-center gap-1.5 px-3 h-8 border border-zinc-900 text-xs font-semibold text-zinc-900 hover:bg-zinc-900 hover:text-white disabled:border-zinc-200 disabled:bg-zinc-50 disabled:text-zinc-400 disabled:hover:bg-zinc-50 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          Replace Product
+                        </button>
+
                         {invoiceReady && (
                           <button
                             type="button"
@@ -397,36 +504,106 @@ export const AccountPage: React.FC = () => {
                               downloadOrderInvoicePdf(order, storeSettings);
                               showToast('Invoice PDF downloaded.', 'success');
                             }}
-                            className="inline-flex items-center gap-1 px-3 h-8 border border-zinc-900 text-xs font-semibold text-zinc-900 hover:bg-zinc-900 hover:text-white transition-colors cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-3 h-8 border border-zinc-300 text-xs font-semibold text-zinc-800 hover:bg-zinc-50 cursor-pointer"
                           >
                             <Download className="w-3.5 h-3.5" />
                             Invoice PDF
                           </button>
                         )}
-                        {order.status === 'Delivered' && (
-                          <button
-                            type="button"
-                            onClick={() => setReturnOrder(order)}
-                            className="inline-flex items-center gap-1 px-3 h-8 border border-rose-300 text-xs font-semibold text-rose-700 hover:bg-rose-50 cursor-pointer"
-                          >
-                            <RotateCcw className="w-3.5 h-3.5" />
-                            Request Return
-                          </button>
-                        )}
+
                         {order.status === 'Payment Verification Pending' && (
                           <button
                             type="button"
                             onClick={() => void cancelPendingOrder(order)}
-                            className="px-3 h-8 text-xs font-semibold text-rose-600 hover:underline cursor-pointer"
+                            className="px-2.5 h-8 text-xs font-semibold text-rose-600 hover:underline cursor-pointer"
                           >
                             Cancel Order
                           </button>
                         )}
                       </div>
+
+                      {/* Policy / Window Status Hints */}
+                      <p className="text-[11px] text-zinc-500 pt-1">
+                        {returnHint} · {replaceHint}
+                      </p>
                     </div>
                   </div>
 
-                  {expanded && (
+                  {/* Expanded View Order Details Panel */}
+                  {showDetails && (
+                    <div className="pt-4 border-t border-zinc-100 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                      <div className="bg-zinc-50 border border-zinc-200 p-4 space-y-1 text-zinc-700">
+                        <p className="font-semibold text-zinc-900 uppercase tracking-wider text-[11px] mb-1.5">
+                          Shipping &amp; Payment Details
+                        </p>
+                        <p>
+                          {order.customerName} · {order.customerPhone}
+                          {order.alternatePhone ? ` / ${order.alternatePhone}` : ''}
+                        </p>
+                        <p>{order.customerEmail}</p>
+                        <p>
+                          {order.addressLine}
+                          {order.areaLocality && !order.addressLine.toLowerCase().includes(order.areaLocality.toLowerCase())
+                            ? `, ${order.areaLocality}`
+                            : ''}
+                          , {order.city}, {order.state} — {order.pinCode}
+                        </p>
+                        {order.landmark && (
+                          <p className="text-zinc-600">Landmark: {order.landmark}</p>
+                        )}
+                        <div className="pt-2 border-t border-zinc-200 mt-2 space-y-1">
+                          <p className="tabular-nums">Item Price: {formatINR(order.unitPrice * order.quantity)}</p>
+                          {(order.shippingCharge ?? 0) > 0 && (
+                            <p className="tabular-nums">Shipping: {formatINR(order.shippingCharge || 0)}</p>
+                          )}
+                          {(order.discountAmount ?? 0) > 0 && (
+                            <p className="text-emerald-700 tabular-nums">
+                              Discount{order.couponCode ? ` (${order.couponCode})` : ''}: −{formatINR(order.discountAmount || 0)}
+                            </p>
+                          )}
+                          <p className="font-semibold text-zinc-900 tabular-nums">
+                            Total Paid: {formatINR(order.totalAmount)}
+                          </p>
+                          {order.transactionId && (
+                            <p className="font-mono text-[11px] text-zinc-600">TXN Ref: {order.transactionId}</p>
+                          )}
+                          {order.verifiedPaymentId && (
+                            <p className="text-[11px] text-emerald-700 font-semibold font-mono">
+                              Gateway Paid · ID: {order.verifiedPaymentId}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="bg-zinc-50 border border-zinc-200 p-4 space-y-2 text-zinc-700">
+                        <p className="font-semibold text-zinc-900 uppercase tracking-wider text-[11px]">
+                          Product Return &amp; Replacement Policy
+                        </p>
+                        <p className="flex items-center gap-1.5">
+                          <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            <strong>Return:</strong>{' '}
+                            {policy.returnAvailable ? `${policy.returnDays} Days Return Available` : 'Not Available'}
+                          </span>
+                        </p>
+                        <p className="flex items-center gap-1.5">
+                          <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            <strong>Replacement:</strong>{' '}
+                            {policy.replacementAvailable ? `${policy.replacementDays} Days Replacement Available` : 'Not Available'}
+                          </span>
+                        </p>
+                        {policy.policyConditions && (
+                          <p className="text-zinc-600 leading-relaxed pt-1 border-t border-zinc-200">
+                            <strong>Conditions:</strong> {policy.policyConditions}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Expanded Track Order Panel */}
+                  {showTrack && (
                     <div className="pt-4 border-t border-zinc-100">
                       <OrderTimeline order={order} />
                     </div>
@@ -438,34 +615,42 @@ export const AccountPage: React.FC = () => {
         </div>
       )}
 
-      {/* Returns Tab */}
+      {/* Returns & Replacements Tab */}
       {tab === 'returns' && (
         <div className="space-y-4">
           {returns.length === 0 ? (
             <div className="border border-zinc-200 bg-zinc-50 p-10 text-center text-sm text-zinc-600">
-              No return or refund requests yet. Delivered orders can request a return within {storeSettings.returnWindowDays ?? 7} days.
+              No return or replacement requests yet. Return and replacement eligibility depends on each product&apos;s individual policy after delivery.
             </div>
           ) : (
-            returns.map((r) => (
-              <div key={r.requestId} className="border border-zinc-200 bg-white p-5 space-y-2 text-sm">
-                <div className="flex flex-wrap justify-between gap-2 pb-2 border-b border-zinc-100">
-                  <span className="font-mono text-xs font-semibold text-zinc-900">
-                    {r.requestId} · Order {r.orderId}
-                  </span>
-                  <span className="text-xs font-semibold text-rose-600">
-                    {r.returnStatus} · {r.refundStatus}
-                  </span>
-                </div>
-                <p className="font-semibold text-zinc-900">{r.productTitle}</p>
-                <p className="text-xs text-zinc-600">Reason: {r.reason} · Refund Amount: <strong className="tabular-nums">{formatINR(r.refundAmount)}</strong></p>
-                <p className="text-xs text-zinc-700">{r.description}</p>
-                {r.adminNote && (
-                  <p className="text-xs bg-zinc-50 border border-zinc-200 p-2 text-zinc-700">
-                    <strong>Admin Note:</strong> {r.adminNote}
+            returns.map((r) => {
+              const isReplacement = r.requestType === 'replacement';
+              return (
+                <div key={r.requestId} className="border border-zinc-200 bg-white p-5 space-y-2 text-sm">
+                  <div className="flex flex-wrap justify-between gap-2 pb-2 border-b border-zinc-100">
+                    <span className="font-mono text-xs font-semibold text-zinc-900">
+                      {r.requestId} · Order {r.orderId} · {isReplacement ? 'REPLACEMENT' : 'RETURN'}
+                    </span>
+                    <span className="text-xs font-semibold text-rose-600">
+                      {r.returnStatus} · {r.refundStatus}
+                    </span>
+                  </div>
+                  <p className="font-semibold text-zinc-900">{r.productTitle}</p>
+                  <p className="text-xs text-zinc-600">
+                    Reason: {r.reason}
+                    {!isReplacement && (
+                      <> · Refund Amount: <strong className="tabular-nums">{formatINR(r.refundAmount)}</strong></>
+                    )}
                   </p>
-                )}
-              </div>
-            ))
+                  <p className="text-xs text-zinc-700">{r.description}</p>
+                  {r.adminNote && (
+                    <p className="text-xs bg-zinc-50 border border-zinc-200 p-2 text-zinc-700">
+                      <strong>Admin Note:</strong> {r.adminNote}
+                    </p>
+                  )}
+                </div>
+              );
+            })
           )}
         </div>
       )}
@@ -529,34 +714,67 @@ export const AccountPage: React.FC = () => {
         </form>
       )}
 
-      {/* Return Request Modal */}
-      {returnOrder && (
+      {/* Return / Replacement Request Modal */}
+      {requestOrder && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <form onSubmit={submitReturnRequest} className="bg-white w-full max-w-md border border-zinc-200 shadow-2xl p-6 space-y-4">
+          <form onSubmit={submitPolicyRequest} className="bg-white w-full max-w-md border border-zinc-200 shadow-2xl p-6 space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="font-display text-xl font-semibold text-zinc-900">Request Return</h2>
-              <button type="button" onClick={() => setReturnOrder(null)} className="p-1 text-zinc-500 cursor-pointer"><X className="w-5 h-5" /></button>
+              <h2 className="font-display text-xl font-semibold text-zinc-900">
+                {requestType === 'replacement' ? 'Replace Product' : 'Return Product'}
+              </h2>
+              <button type="button" onClick={() => setRequestOrder(null)} className="p-1 text-zinc-500 cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
             </div>
             <p className="text-xs text-zinc-600">
-              {returnOrder.productTitle} · Order {returnOrder.orderId} ({formatINR(returnOrder.totalAmount)})
+              {requestOrder.productTitle} · Order {requestOrder.orderId} ({formatINR(requestOrder.totalAmount)})
             </p>
             <div>
-              <label className="block text-xs font-semibold text-zinc-900 mb-1">Return Reason</label>
-              <select value={retReason} onChange={(e) => setRetReason(e.target.value as ReturnReason)} className="w-full h-10 px-3 border border-zinc-300 text-sm bg-white">
-                {RETURN_REASONS.map((r) => <option key={r} value={r}>{r}</option>)}
+              <label className="block text-xs font-semibold text-zinc-900 mb-1">
+                {requestType === 'replacement' ? 'Replacement Reason' : 'Return Reason'}
+              </label>
+              <select
+                value={retReason}
+                onChange={(e) => setRetReason(e.target.value as ReturnReason)}
+                className="w-full h-10 px-3 border border-zinc-300 text-sm bg-white"
+              >
+                {RETURN_REASONS.map((r) => (
+                  <option key={r} value={r}>{r}</option>
+                ))}
               </select>
             </div>
-            <textarea required rows={3} placeholder="Describe the issue..." value={retDesc} onChange={(e) => setRetDesc(e.target.value)} className="w-full px-3 py-2 border border-zinc-300 text-sm" />
+            <textarea
+              required
+              rows={3}
+              placeholder={
+                requestType === 'replacement'
+                  ? 'Describe the issue or replacement size/item needed...'
+                  : 'Describe the issue for return...'
+              }
+              value={retDesc}
+              onChange={(e) => setRetDesc(e.target.value)}
+              className="w-full px-3 py-2 border border-zinc-300 text-sm"
+            />
             <div className="flex items-center gap-2 flex-wrap">
               <label className="inline-flex items-center gap-1.5 px-3 h-9 border border-zinc-300 text-xs font-medium cursor-pointer">
                 <Upload className="w-3.5 h-3.5" />
                 Upload Photos ({retPhotos.length}/3)
                 <input type="file" accept="image/*" multiple onChange={handleReturnPhotos} className="hidden" />
               </label>
-              {retPhotos.map((p, i) => <img key={i} src={p} alt="Return proof" className="w-9 h-9 object-cover border" />)}
+              {retPhotos.map((p, i) => (
+                <img key={i} src={p} alt="Request proof" className="w-9 h-9 object-cover border" />
+              ))}
             </div>
-            <button type="submit" disabled={retSubmitting} className="w-full h-10 bg-rose-600 text-white text-xs font-semibold cursor-pointer">
-              {retSubmitting ? 'Submitting...' : 'Submit Return Request'}
+            <button
+              type="submit"
+              disabled={retSubmitting}
+              className="w-full h-10 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer"
+            >
+              {retSubmitting
+                ? 'Submitting...'
+                : requestType === 'replacement'
+                ? 'Submit Replacement Request'
+                : 'Submit Return Request'}
             </button>
           </form>
         </div>

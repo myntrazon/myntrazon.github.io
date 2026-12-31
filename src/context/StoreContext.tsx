@@ -137,7 +137,39 @@ function parseRouteFromHash(): AppRoute {
     };
   }
   if (segment === 'product' && param) return { page: 'product', productId: decodeURIComponent(param) };
-  if (segment === 'checkout' && param) return { page: 'checkout', productId: decodeURIComponent(param) };
+  if (segment === 'checkout' && param) {
+    const qtyRaw = Number(params.get('qty') || '');
+    return {
+      page: 'checkout',
+      productId: decodeURIComponent(param),
+      ...(params.get('size') ? { selectedSize: params.get('size') || undefined } : {}),
+      ...(Number.isFinite(qtyRaw) && qtyRaw >= 1 ? { quantity: Math.min(20, Math.floor(qtyRaw)) } : {}),
+      ...(params.get('coupon') ? { couponCode: params.get('coupon') || undefined } : {}),
+    };
+  }
+  if (segment === 'checkout-address' && param) {
+    const qtyRaw = Number(params.get('qty') || '');
+    return {
+      page: 'checkout-address',
+      productId: decodeURIComponent(param),
+      ...(params.get('size') ? { selectedSize: params.get('size') || undefined } : {}),
+      ...(Number.isFinite(qtyRaw) && qtyRaw >= 1 ? { quantity: Math.min(20, Math.floor(qtyRaw)) } : {}),
+      ...(params.get('coupon') ? { couponCode: params.get('coupon') || undefined } : {}),
+    };
+  }
+  if (segment === 'order-confirm' && param) {
+    const qtyRaw = Number(params.get('qty') || '');
+    return {
+      page: 'order-confirm',
+      productId: decodeURIComponent(param),
+      ...(params.get('txRef') ? { txRef: params.get('txRef') || undefined } : {}),
+      ...(params.get('st') ? { sessionToken: params.get('st') || undefined } : {}),
+      ...(params.get('orderId') ? { orderId: params.get('orderId') || undefined } : {}),
+      ...(params.get('size') ? { selectedSize: params.get('size') || undefined } : {}),
+      ...(Number.isFinite(qtyRaw) && qtyRaw >= 1 ? { quantity: Math.min(20, Math.floor(qtyRaw)) } : {}),
+      ...(params.get('coupon') ? { couponCode: params.get('coupon') || undefined } : {}),
+    };
+  }
   if (segment === 'bag') return { page: 'bag' };
   if (segment === 'wishlist') return { page: 'wishlist' };
   if (segment === 'track') return { page: 'track' };
@@ -176,8 +208,36 @@ function routeToHash(route: AppRoute): string {
     }
     case 'product':
       return `#/product/${encodeURIComponent(route.productId)}`;
-    case 'checkout':
-      return `#/checkout/${encodeURIComponent(route.productId)}`;
+    case 'checkout': {
+      const base = `#/checkout/${encodeURIComponent(route.productId)}`;
+      const qs = new URLSearchParams();
+      if (route.selectedSize) qs.set('size', route.selectedSize);
+      if (route.quantity && route.quantity > 1) qs.set('qty', String(route.quantity));
+      if (route.couponCode) qs.set('coupon', route.couponCode);
+      const queryStr = qs.toString();
+      return queryStr ? `${base}?${queryStr}` : base;
+    }
+    case 'checkout-address': {
+      const base = `#/checkout-address/${encodeURIComponent(route.productId)}`;
+      const qs = new URLSearchParams();
+      if (route.selectedSize) qs.set('size', route.selectedSize);
+      if (route.quantity && route.quantity > 1) qs.set('qty', String(route.quantity));
+      if (route.couponCode) qs.set('coupon', route.couponCode);
+      const queryStr = qs.toString();
+      return queryStr ? `${base}?${queryStr}` : base;
+    }
+    case 'order-confirm': {
+      const base = `#/order-confirm/${encodeURIComponent(route.productId)}`;
+      const qs = new URLSearchParams();
+      if (route.txRef) qs.set('txRef', route.txRef);
+      if (route.sessionToken) qs.set('st', route.sessionToken);
+      if (route.orderId) qs.set('orderId', route.orderId);
+      if (route.selectedSize) qs.set('size', route.selectedSize);
+      if (route.quantity && route.quantity > 0) qs.set('qty', String(route.quantity));
+      if (route.couponCode) qs.set('coupon', route.couponCode);
+      const queryStr = qs.toString();
+      return queryStr ? `${base}?${queryStr}` : base;
+    }
     case 'bag':
       return '#/bag';
     case 'wishlist':

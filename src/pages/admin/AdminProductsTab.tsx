@@ -64,6 +64,13 @@ export const AdminProductsTab: React.FC = () => {
   const [hadExistingQr, setHadExistingQr] = useState(false);
   const [selectedCategoryId, setSelectedCategoryId] = useState('');
 
+  // Per-product Return & Replacement Policy
+  const [returnAvailable, setReturnAvailable] = useState(false);
+  const [returnDays, setReturnDays] = useState('7');
+  const [replacementAvailable, setReplacementAvailable] = useState(false);
+  const [replacementDays, setReplacementDays] = useState('7');
+  const [policyConditions, setPolicyConditions] = useState('');
+
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [uploadingQr, setUploadingQr] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -215,6 +222,11 @@ export const AdminProductsTab: React.FC = () => {
     setQrImageData('');
     setHadExistingQr(false);
     setSelectedCategoryId('');
+    setReturnAvailable(false);
+    setReturnDays('7');
+    setReplacementAvailable(false);
+    setReplacementDays('7');
+    setPolicyConditions('');
     setFormError('');
     setFormOpen(true);
     // Refresh database categories every time modal opens so newly added/renamed categories appear immediately
@@ -229,6 +241,11 @@ export const AdminProductsTab: React.FC = () => {
     setCustomSize('');
     setPrice(String(prod.price));
     setSelectedCategoryId(prod.categoryId || '');
+    setReturnAvailable(Boolean(prod.returnAvailable));
+    setReturnDays(String(typeof prod.returnDays === 'number' && prod.returnDays > 0 ? prod.returnDays : 7));
+    setReplacementAvailable(Boolean(prod.replacementAvailable));
+    setReplacementDays(String(typeof prod.replacementDays === 'number' && prod.replacementDays > 0 ? prod.replacementDays : 7));
+    setPolicyConditions(prod.policyConditions || '');
     setFormError('');
     setFormOpen(true);
     void loadDbCategories();
@@ -388,6 +405,13 @@ export const AdminProductsTab: React.FC = () => {
         });
       });
 
+      const normalizedReturnDays = returnAvailable
+        ? Math.max(1, Math.min(90, Math.floor(Number(returnDays) || 7)))
+        : 0;
+      const normalizedReplacementDays = replacementAvailable
+        ? Math.max(1, Math.min(90, Math.floor(Number(replacementDays) || 7)))
+        : 0;
+
       const productPayload = {
         title: title.trim().slice(0, 120),
         description: description.trim().slice(0, 2000),
@@ -402,6 +426,11 @@ export const AdminProductsTab: React.FC = () => {
         qrProductId: productId,
         active: editing ? editing.active : true,
         featured: editing ? editing.featured : true,
+        returnAvailable: Boolean(returnAvailable),
+        returnDays: normalizedReturnDays,
+        replacementAvailable: Boolean(replacementAvailable),
+        replacementDays: normalizedReplacementDays,
+        policyConditions: policyConditions.trim().slice(0, 400),
         createdAt: editing?.createdAt || serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
@@ -648,6 +677,9 @@ export const AdminProductsTab: React.FC = () => {
                     </span>
                     <span aria-hidden="true"> · </span>
                     <span className="text-zinc-500 font-mono">{prod.id}</span>
+                  </p>
+                  <p className="text-[11px] mt-0.5 text-zinc-600 truncate">
+                    Return: {prod.returnAvailable && (prod.returnDays || 0) > 0 ? `${prod.returnDays}d` : 'No'} · Replace: {prod.replacementAvailable && (prod.replacementDays || 0) > 0 ? `${prod.replacementDays}d` : 'No'}
                   </p>
                 </div>
               </div>
@@ -909,6 +941,88 @@ export const AdminProductsTab: React.FC = () => {
                   placeholder="e.g. 1499"
                   className="w-full h-10 px-3 border border-zinc-300 text-sm tabular-nums focus:border-zinc-900 focus:outline-none"
                 />
+              </div>
+
+              {/* Per-Product Return & Replacement Policy */}
+              <div className="border border-zinc-200 bg-zinc-50 p-4 space-y-4">
+                <div>
+                  <h4 className="text-xs font-semibold text-zinc-900">
+                    Return &amp; Replacement Policy (This Product Only)
+                  </h4>
+                  <p className="text-[11px] text-zinc-500 mt-0.5">
+                    Configure return and replacement windows individually for this product. Customers see these exact rules on Product Details and My Orders.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="bg-white border border-zinc-200 p-3 space-y-2.5">
+                    <label className="flex items-center gap-2 text-xs font-semibold text-zinc-900 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={returnAvailable}
+                        onChange={(e) => setReturnAvailable(e.target.checked)}
+                        className="accent-rose-600 w-4 h-4"
+                      />
+                      Return Available
+                    </label>
+                    {returnAvailable ? (
+                      <label className="block text-[11px] text-zinc-700">
+                        <span className="block font-medium mb-1">Return Window (Days after delivery)</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={90}
+                          value={returnDays}
+                          onChange={(e) => setReturnDays(e.target.value)}
+                          className="w-full h-9 px-2.5 border border-zinc-300 text-xs tabular-nums focus:border-zinc-900 focus:outline-none"
+                        />
+                      </label>
+                    ) : (
+                      <p className="text-[11px] text-zinc-500">Shown as: Return Not Available</p>
+                    )}
+                  </div>
+
+                  <div className="bg-white border border-zinc-200 p-3 space-y-2.5">
+                    <label className="flex items-center gap-2 text-xs font-semibold text-zinc-900 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={replacementAvailable}
+                        onChange={(e) => setReplacementAvailable(e.target.checked)}
+                        className="accent-rose-600 w-4 h-4"
+                      />
+                      Replacement Available
+                    </label>
+                    {replacementAvailable ? (
+                      <label className="block text-[11px] text-zinc-700">
+                        <span className="block font-medium mb-1">Replacement Window (Days after delivery)</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={90}
+                          value={replacementDays}
+                          onChange={(e) => setReplacementDays(e.target.value)}
+                          className="w-full h-9 px-2.5 border border-zinc-300 text-xs tabular-nums focus:border-zinc-900 focus:outline-none"
+                        />
+                      </label>
+                    ) : (
+                      <p className="text-[11px] text-zinc-500">Shown as: Replacement Not Available</p>
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-zinc-800 mb-1">
+                    Policy Conditions (Optional)
+                  </label>
+                  <textarea
+                    rows={2}
+                    maxLength={400}
+                    value={policyConditions}
+                    onChange={(e) => setPolicyConditions(e.target.value)}
+                    placeholder="e.g. Product must be unused with original tags and packaging intact."
+                    className="w-full px-3 py-2 bg-white border border-zinc-300 text-xs focus:border-zinc-900 focus:outline-none"
+                  />
+                </div>
               </div>
 
               {/* 6. Product Payment QR Code (Optional — shown only when Master Toggle is enabled) */}

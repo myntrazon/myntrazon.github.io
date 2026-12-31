@@ -3,6 +3,8 @@ import {
   ArrowLeft,
   Heart,
   MapPin,
+  RefreshCw,
+  RotateCcw,
   Share2,
   ShieldCheck,
   ShoppingBag,
@@ -28,6 +30,7 @@ import { db } from '../lib/firebase';
 import { useStore } from '../context/StoreContext';
 import { Order, Product, ProductMedia, ReviewDoc, ServiceablePincodeDoc } from '../types';
 import { compressImageFile, extractErrorMessage, formatINR } from '../lib/media';
+import { resolveProductPolicy } from '../lib/policy';
 import { SafeImage } from '../components/SafeImage';
 import { ProductCard } from '../components/ProductCard';
 
@@ -583,6 +586,43 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId 
               <p>Pan-India insured delivery with step-by-step live order tracking.</p>
             </div>
           </div>
+
+          {/* Per-Product Return & Replacement Policy */}
+          {(() => {
+            const policy = resolveProductPolicy(product);
+            return (
+              <div className="border border-zinc-200 bg-white p-4 space-y-2.5 text-xs">
+                <h2 className="font-semibold uppercase tracking-wider text-zinc-900">
+                  Return &amp; Replacement Policy
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="flex items-start gap-2 bg-zinc-50 border border-zinc-200 p-2.5">
+                    <RotateCcw className={`w-4 h-4 shrink-0 mt-0.5 ${policy.returnAvailable ? 'text-emerald-700' : 'text-zinc-400'}`} />
+                    <div>
+                      <p className="font-semibold text-zinc-900">Return</p>
+                      <p className={policy.returnAvailable ? 'text-emerald-700 font-medium' : 'text-zinc-500'}>
+                        {policy.returnAvailable ? `${policy.returnDays} Days Return Available` : 'Not Available'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-start gap-2 bg-zinc-50 border border-zinc-200 p-2.5">
+                    <RefreshCw className={`w-4 h-4 shrink-0 mt-0.5 ${policy.replacementAvailable ? 'text-emerald-700' : 'text-zinc-400'}`} />
+                    <div>
+                      <p className="font-semibold text-zinc-900">Replacement</p>
+                      <p className={policy.replacementAvailable ? 'text-emerald-700 font-medium' : 'text-zinc-500'}>
+                        {policy.replacementAvailable ? `${policy.replacementDays} Days Replacement Available` : 'Not Available'}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+                {policy.policyConditions && (
+                  <p className="text-zinc-600 leading-relaxed">
+                    <strong className="text-zinc-800">Conditions:</strong> {policy.policyConditions}
+                  </p>
+                )}
+              </div>
+            );
+          })()}
 
           <div className="border-t border-zinc-200 pt-5">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-900 mb-2">

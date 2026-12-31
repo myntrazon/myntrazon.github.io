@@ -123,12 +123,17 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
       const existingHistory = Array.isArray(order.statusHistory) ? order.statusHistory : [];
       const nextHistory = [...existingHistory, historyEntry].slice(-25);
 
-      await updateDoc(doc(db, 'orders', order.orderId), {
+      const updatePayload: Record<string, unknown> = {
         status,
         adminNote: finalNote,
         statusHistory: nextHistory,
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (status === 'Delivered' && !order.deliveredAt) {
+        updatePayload.deliveredAt = serverTimestamp();
+      }
+
+      await updateDoc(doc(db, 'orders', order.orderId), updatePayload);
 
       const wasDeducted = STOCK_DEDUCTED_STATUSES.has(order.status);
       const isNowDeducted = STOCK_DEDUCTED_STATUSES.has(status);
@@ -354,9 +359,20 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
                 <div className="space-y-1">
                   <p className="font-semibold text-zinc-900">Customer & Shipping</p>
                   <p>{selectedOrder.customerName}</p>
-                  <p>{selectedOrder.customerPhone} · {selectedOrder.customerEmail}</p>
-                  <p>{selectedOrder.addressLine}</p>
+                  <p>
+                    {selectedOrder.customerPhone}
+                    {selectedOrder.alternatePhone ? ` / Alt: ${selectedOrder.alternatePhone}` : ''} · {selectedOrder.customerEmail}
+                  </p>
+                  <p>
+                    {selectedOrder.addressLine}
+                    {selectedOrder.areaLocality && !selectedOrder.addressLine.toLowerCase().includes(selectedOrder.areaLocality.toLowerCase())
+                      ? `, ${selectedOrder.areaLocality}`
+                      : ''}
+                  </p>
                   <p>{selectedOrder.city}, {selectedOrder.state} — {selectedOrder.pinCode}</p>
+                  {selectedOrder.landmark && (
+                    <p className="text-zinc-600">Landmark: {selectedOrder.landmark}</p>
+                  )}
                 </div>
                 <div className="space-y-1">
                   <p className="font-semibold text-zinc-900">Product & Payment</p>
@@ -375,7 +391,15 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
                   {selectedOrder.transactionId && (
                     <p className="font-mono text-zinc-700">Transaction ID: {selectedOrder.transactionId}</p>
                   )}
+                  {selectedOrder.verifiedPaymentId && (
+                    <p className="font-mono text-emerald-700 font-semibold">
+                      Gateway Payment ID: {selectedOrder.verifiedPaymentId}
+                    </p>
+                  )}
                   <p className="font-mono">UTR: {selectedOrder.utrNumber || 'Not entered'}</p>
+                  <p className="text-zinc-700">
+                    Policy: Return {selectedOrder.returnAvailable && (selectedOrder.returnDays || 0) > 0 ? `${selectedOrder.returnDays}d` : 'No'} · Replace {selectedOrder.replacementAvailable && (selectedOrder.replacementDays || 0) > 0 ? `${selectedOrder.replacementDays}d` : 'No'}
+                  </p>
                   <p className="text-zinc-500 tabular-nums">Date: {formatOrderDate(selectedOrder)}</p>
                   <p className="font-mono text-zinc-500">QR Product: {selectedOrder.qrProductId}</p>
                   <button

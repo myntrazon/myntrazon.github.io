@@ -9,6 +9,8 @@ import { HomePage } from './pages/HomePage';
 import { CatalogPage } from './pages/CatalogPage';
 import { ProductDetailPage } from './pages/ProductDetailPage';
 import { CheckoutPage } from './pages/CheckoutPage';
+import { CheckoutAddressPage } from './pages/CheckoutAddressPage';
+import { OrderConfirmPage } from './pages/OrderConfirmPage';
 import { BagPage } from './pages/BagPage';
 import { WishlistPage } from './pages/WishlistPage';
 import { AccountPage } from './pages/AccountPage';
@@ -73,6 +75,28 @@ const AppShell: React.FC = () => {
             productId={route.productId}
             initialSize={route.selectedSize}
             initialQty={route.quantity}
+            initialCoupon={route.couponCode}
+          />
+        );
+      case 'checkout-address':
+        return (
+          <CheckoutAddressPage
+            productId={route.productId}
+            initialSize={route.selectedSize}
+            initialQty={route.quantity}
+            initialCoupon={route.couponCode}
+          />
+        );
+      case 'order-confirm':
+        return (
+          <OrderConfirmPage
+            productId={route.productId}
+            txRef={route.txRef}
+            sessionToken={route.sessionToken}
+            orderId={route.orderId}
+            initialSize={route.selectedSize}
+            initialQty={route.quantity}
+            initialCoupon={route.couponCode}
           />
         );
       case 'bag':

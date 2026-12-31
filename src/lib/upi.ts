@@ -102,3 +102,41 @@ export function isMobileDevice(): boolean {
   if (typeof navigator === 'undefined') return false;
   return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
 }
+
+const ALLOWED_UPI_SCHEMES = ['upi://', 'tez://', 'phonepe://', 'paytmmp://'];
+
+/**
+ * Triggers the native OS UPI Intent handler via a real anchor click WITHOUT gating on
+ * User-Agent or `isMobileDevice()`. This ensures Android Chrome opens the UPI App Chooser
+ * (Google Pay, PhonePe, Paytm, BHIM) even when "Desktop Site" mode is enabled.
+ */
+export function launchUpiIntentLink(uri: string): boolean {
+  if (typeof document === 'undefined' || !uri) return false;
+  const lower = uri.trim().toLowerCase();
+  if (!ALLOWED_UPI_SCHEMES.some((prefix) => lower.startsWith(prefix))) {
+    return false;
+  }
+
+  try {
+    const link = document.createElement('a');
+    link.href = uri;
+    link.rel = 'noopener noreferrer';
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    window.setTimeout(() => {
+      if (link.parentNode) {
+        link.parentNode.removeChild(link);
+      }
+    }, 100);
+    return true;
+  } catch {
+    try {
+      window.location.href = uri;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+

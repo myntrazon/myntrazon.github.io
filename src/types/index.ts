@@ -156,6 +156,11 @@ export interface Product {
   qrProductId: string;
   active: boolean;
   featured: boolean;
+  returnAvailable?: boolean;
+  returnDays?: number;
+  replacementAvailable?: boolean;
+  replacementDays?: number;
+  policyConditions?: string;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -248,6 +253,7 @@ export interface ReturnRequestDoc {
   customerName: string;
   customerEmail: string;
   refundAmount: number;
+  requestType?: 'return' | 'replacement';
   reason: ReturnReason;
   description: string;
   photos: string[];
@@ -358,17 +364,28 @@ export interface Order {
   paymentMethod: 'UPI_QR' | 'UPI_INTENT';
   transactionId?: string;
   upiApp?: string;
+  verifiedPaymentId?: string;
+  gatewayOrderId?: string;
   utrNumber: string;
   hasScreenshot: boolean;
+  returnAvailable?: boolean;
+  returnDays?: number;
+  replacementAvailable?: boolean;
+  replacementDays?: number;
+  policyConditions?: string;
   status: OrderStatus;
   customerName: string;
   customerPhone: string;
+  alternatePhone?: string;
   customerEmail: string;
   addressLine: string;
+  areaLocality?: string;
   city: string;
   state: string;
   pinCode: string;
+  landmark?: string;
   adminNote: string;
+  deliveredAt?: Timestamp | null;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -437,6 +454,8 @@ export type AppRoute =
   | { page: 'catalog'; category?: CategorySlug | 'ALL'; subcategory?: string; categoryTileId?: string; search?: string; sort?: 'newest' | 'price_asc' | 'price_desc' | 'popular' | 'rating' }
   | { page: 'product'; productId: string }
   | { page: 'checkout'; productId: string; selectedSize?: string; quantity?: number; couponCode?: string }
+  | { page: 'checkout-address'; productId: string; selectedSize?: string; quantity?: number; couponCode?: string }
+  | { page: 'order-confirm'; productId: string; txRef?: string; sessionToken?: string; orderId?: string; selectedSize?: string; quantity?: number; couponCode?: string }
   | { page: 'bag' }
   | { page: 'wishlist' }
   | { page: 'track' }

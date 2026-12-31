@@ -528,17 +528,21 @@ export const AdminReturnsTab: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <h2 className="font-display text-xl font-semibold text-zinc-900">Return & Refund Requests</h2>
+      <h2 className="font-display text-xl font-semibold text-zinc-900">Return &amp; Replacement Requests</h2>
       {requests.length === 0 ? (
         <div className="border border-zinc-200 bg-zinc-50 p-10 text-center text-sm text-zinc-600">
-          No return or refund requests yet.
+          No return or replacement requests yet.
         </div>
       ) : (
         <div className="space-y-4">
-          {requests.map((r) => (
+          {requests.map((r) => {
+            const isReplacement = r.requestType === 'replacement';
+            return (
             <div key={r.requestId} className="border border-zinc-200 bg-white p-5 space-y-3 text-sm">
               <div className="flex flex-wrap justify-between gap-2 pb-2 border-b border-zinc-100">
-                <span className="font-mono text-xs font-semibold text-zinc-900">{r.requestId} · Order {r.orderId}</span>
+                <span className="font-mono text-xs font-semibold text-zinc-900">
+                  {r.requestId} · Order {r.orderId} · {isReplacement ? 'REPLACEMENT' : 'RETURN'}
+                </span>
                 <span className="text-xs font-semibold text-rose-600">{r.returnStatus} · {r.refundStatus}</span>
               </div>
               <p className="font-semibold text-zinc-900">{r.productTitle} — {formatINR(r.refundAmount)}</p>
@@ -550,13 +554,20 @@ export const AdminReturnsTab: React.FC = () => {
                 </div>
               )}
               <div className="flex flex-wrap gap-2 pt-2">
-                <button type="button" onClick={() => void updateReq(r, 'Return Approved', 'Refund Approved')} className="px-3 h-8 bg-emerald-700 text-white text-xs font-semibold cursor-pointer">Approve Return</button>
+                <button type="button" onClick={() => void updateReq(r, 'Return Approved', 'Refund Approved')} className="px-3 h-8 bg-emerald-700 text-white text-xs font-semibold cursor-pointer">
+                  {isReplacement ? 'Approve Replacement' : 'Approve Return'}
+                </button>
                 <button type="button" onClick={() => void updateReq(r, 'Return Rejected', 'Refund Rejected')} className="px-3 h-8 border border-rose-300 text-rose-700 text-xs font-semibold cursor-pointer">Reject</button>
-                <button type="button" onClick={() => void updateReq(r, 'Product Received', 'Refund Processing')} className="px-3 h-8 border border-zinc-900 text-xs font-semibold cursor-pointer">Mark Received & Process Refund</button>
-                <button type="button" onClick={() => void updateReq(r, 'Product Received', 'Refund Completed')} className="px-3 h-8 bg-zinc-900 text-white text-xs font-semibold cursor-pointer">Mark Refund Completed</button>
+                <button type="button" onClick={() => void updateReq(r, 'Product Received', 'Refund Processing')} className="px-3 h-8 border border-zinc-900 text-xs font-semibold cursor-pointer">
+                  {isReplacement ? 'Mark Received & Process' : 'Mark Received & Process Refund'}
+                </button>
+                <button type="button" onClick={() => void updateReq(r, 'Product Received', 'Refund Completed')} className="px-3 h-8 bg-zinc-900 text-white text-xs font-semibold cursor-pointer">
+                  {isReplacement ? 'Mark Replacement Completed' : 'Mark Refund Completed'}
+                </button>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

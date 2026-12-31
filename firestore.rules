@@ -66,6 +66,7 @@ service cloud.firestore {
           'title', 'description', 'price', 'sizes', 'category', 'subcategory',
           'categoryId', 'categoryName',
           'thumbnail', 'imageRefs', 'qrProductId', 'active', 'featured',
+          'returnAvailable', 'returnDays', 'replacementAvailable', 'replacementDays', 'policyConditions',
           'createdAt', 'updatedAt'
         ]) &&
         data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
@@ -81,6 +82,11 @@ service cloud.firestore {
         data.qrProductId is string && isValidId(data.qrProductId) &&
         data.active is bool &&
         data.featured is bool &&
+        (!('returnAvailable' in data) || data.returnAvailable is bool) &&
+        (!('returnDays' in data) || ((data.returnDays is int || data.returnDays is float) && data.returnDays >= 0 && data.returnDays <= 90)) &&
+        (!('replacementAvailable' in data) || data.replacementAvailable is bool) &&
+        (!('replacementDays' in data) || ((data.replacementDays is int || data.replacementDays is float) && data.replacementDays >= 0 && data.replacementDays <= 90)) &&
+        (!('policyConditions' in data) || (data.policyConditions is string && data.policyConditions.size() <= 400)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -223,10 +229,12 @@ service cloud.firestore {
           'orderId', 'userId', 'productId', 'qrProductId', 'productTitle',
           'productThumbnail', 'selectedSize', 'quantity', 'unitPrice', 'totalAmount',
           'shippingCharge', 'discountAmount', 'couponCode', 'statusHistory', 'invoiceNumber',
-          'paymentMethod', 'transactionId', 'upiApp', 'utrNumber', 'hasScreenshot', 'status',
-          'customerName', 'customerPhone', 'customerEmail',
-          'addressLine', 'city', 'state', 'pinCode', 'adminNote',
-          'createdAt', 'updatedAt'
+          'paymentMethod', 'transactionId', 'upiApp', 'verifiedPaymentId', 'gatewayOrderId',
+          'utrNumber', 'hasScreenshot', 'status',
+          'returnAvailable', 'returnDays', 'replacementAvailable', 'replacementDays', 'policyConditions',
+          'customerName', 'customerPhone', 'alternatePhone', 'customerEmail',
+          'addressLine', 'areaLocality', 'city', 'state', 'pinCode', 'landmark', 'adminNote',
+          'deliveredAt', 'createdAt', 'updatedAt'
         ]) &&
         data.orderId is string && data.orderId == orderId &&
         data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
@@ -241,22 +249,33 @@ service cloud.firestore {
         data.paymentMethod in ['UPI_QR', 'UPI_INTENT'] &&
         (!('transactionId' in data) || (data.transactionId is string && data.transactionId.size() <= 80)) &&
         (!('upiApp' in data) || (data.upiApp is string && data.upiApp.size() <= 30)) &&
+        (!('verifiedPaymentId' in data) || (data.verifiedPaymentId is string && data.verifiedPaymentId.size() <= 80)) &&
+        (!('gatewayOrderId' in data) || (data.gatewayOrderId is string && data.gatewayOrderId.size() <= 80)) &&
         data.utrNumber is string && data.utrNumber.size() <= 80 &&
         data.hasScreenshot is bool &&
         isValidOrderStatus(data.status) &&
+        (!('returnAvailable' in data) || data.returnAvailable is bool) &&
+        (!('returnDays' in data) || ((data.returnDays is int || data.returnDays is float) && data.returnDays >= 0 && data.returnDays <= 90)) &&
+        (!('replacementAvailable' in data) || data.replacementAvailable is bool) &&
+        (!('replacementDays' in data) || ((data.replacementDays is int || data.replacementDays is float) && data.replacementDays >= 0 && data.replacementDays <= 90)) &&
+        (!('policyConditions' in data) || (data.policyConditions is string && data.policyConditions.size() <= 400)) &&
         data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 120 &&
         data.customerPhone is string && data.customerPhone.size() >= 10 && data.customerPhone.size() <= 20 &&
+        (!('alternatePhone' in data) || (data.alternatePhone is string && data.alternatePhone.size() <= 20)) &&
         data.customerEmail is string && data.customerEmail.size() >= 3 && data.customerEmail.size() <= 150 &&
         data.addressLine is string && data.addressLine.size() >= 5 && data.addressLine.size() <= 400 &&
+        (!('areaLocality' in data) || (data.areaLocality is string && data.areaLocality.size() <= 160)) &&
         data.city is string && data.city.size() >= 2 && data.city.size() <= 80 &&
         data.state is string && data.state.size() >= 2 && data.state.size() <= 80 &&
         data.pinCode is string && data.pinCode.matches('^[0-9]{6}$') &&
+        (!('landmark' in data) || (data.landmark is string && data.landmark.size() <= 160)) &&
         data.adminNote is string && data.adminNote.size() <= 500 &&
         (!('shippingCharge' in data) || ((data.shippingCharge is int || data.shippingCharge is float) && data.shippingCharge >= 0 && data.shippingCharge <= 50000)) &&
         (!('discountAmount' in data) || ((data.discountAmount is int || data.discountAmount is float) && data.discountAmount >= 0 && data.discountAmount <= 500000)) &&
         (!('couponCode' in data) || (data.couponCode is string && data.couponCode.size() <= 40)) &&
         (!('invoiceNumber' in data) || (data.invoiceNumber is string && data.invoiceNumber.size() <= 60)) &&
         (!('statusHistory' in data) || (data.statusHistory is list && data.statusHistory.size() <= 25)) &&
+        (!('deliveredAt' in data) || data.deliveredAt is timestamp) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -358,7 +377,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'requestId', 'orderId', 'productId', 'productTitle', 'userId',
-          'customerName', 'customerEmail', 'refundAmount', 'reason',
+          'customerName', 'customerEmail', 'refundAmount', 'requestType', 'reason',
           'description', 'photos', 'returnStatus', 'refundStatus',
           'adminNote', 'createdAt', 'updatedAt'
         ]) &&
@@ -370,6 +389,7 @@ service cloud.firestore {
         data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
         data.customerEmail is string && data.customerEmail.size() <= 150 &&
         (data.refundAmount is int || data.refundAmount is float) && data.refundAmount >= 0 && data.refundAmount <= 20000000 &&
+        (!('requestType' in data) || data.requestType in ['return', 'replacement']) &&
         data.reason in ['Wrong Product Received', 'Damaged Product', 'Defective Product', 'Size Issue', 'Different from Description', 'Other'] &&
         data.description is string && data.description.size() >= 5 && data.description.size() <= 1500 &&
         data.photos is list && data.photos.size() <= 3 &&
